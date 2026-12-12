@@ -1,40 +1,53 @@
 # BreakPoint 促销规则攻防台
 
-顺负责的独立静态前端。原生 ES 模块，运行时无第三方依赖。无需登录即可演示固定 Mock；API 模式仅连接项目后端。未接入真实订单。
+本地演示分两种：默认 Mock 可离线查看演示数据；“后端 API”调用仓库的 FastAPI v1 和确定性计算函数。没有调用 AgentArts，也没有连接真实订单。当前 API 只接收结构化参数，控制台直接复用仓库的固定案例，不将自由文本伪装成已解析结果。
 
-## 本地运行与检查
+## 启动（仓库根目录，PowerShell）
 
-在仓库根目录使用 PowerShell，实测 Windows、Node 24.15、npm 11.12、Edge 159.0.4402.55：
+首次安装依赖并构建，实测 Python 3.14、Node 24、Edge 159：
 
 ```powershell
-cd frontend
-npm.cmd ci
-npm.cmd run dev
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e '.[test]'
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
 ```
 
-打开终端输出的本地地址，默认 http://localhost:5173/ 。另开终端进入 `frontend` 后运行：
+一个进程同时提供界面和 API：
 
 ```powershell
+.\.venv\Scripts\python.exe -m uvicorn frontend.serve:app --host 127.0.0.1 --port 8080
+```
+
+浏览器打开 http://127.0.0.1:8080/ ，检查 `/health` 返回 `{"status":"ok"}`。更新界面或样例后重新构建并重启。只需本机浏览器，无演示账号。不要用文件方式直接打开 HTML。
+
+开发时可改用两个终端，在仓库根目录分别执行以下两行，打开 http://127.0.0.1:5173/ ：
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn breakpoint_api.main:app --host 127.0.0.1 --port 8000
+npm.cmd --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+## 演示与故障定位
+
+1. 选择“后端 API”，**后端地址留空**。开发服务器会代理 `/health` 和 `/v1/` 到 8000；一体部署直接使用同源路由。不要将 8000 端口填入页面，当前后端未开放浏览器跨域。
+2. 启动攻防，查看 `promo-demo-001` 的 R1–R3、计算轨迹和假设。实付 268 元，退款 100 元，商家损失 12 元，超额退款 33 元。敞口模拟采用样例独立给定的每单 33 元，不能把它当成商家单笔损失或实际预测。
+3. 查看固定补丁，应用并复测。v1 → v2，商家损失 12 → 0 元，正常样本保留 4/5，正好达到项目阈值 80%。只代表这组样本通过。导出 Markdown、JSON 或打印另存 PDF。后端未返回 BRS、补丁后模拟曲线或 AgentArts Trace，API 模式不显示虚构值。
+4. 切回 Mock 可演示另一组预设（9/10），修改输入清空旧结果，自定义规则标为待复核。刷新后回到 Mock。
+
+真实请求按 [v1 契约](../docs/api-contract.md) 同步 POST `/v1/attacks` 和 `/v1/retests`，分别使用 [主案例](../examples/main_case.json) 与 [复测案例](../examples/retest_case.json)，30 秒超时。404 先确认使用新版本、地址留空及代理路径；5xx 先查 8000 服务；422 检查示例和后端版本。独立托管时将 `frontend/dist` 放到站点根目录，同源转发 `/v1/` 与 `/health`；若指定其他服务根地址，不含 `/v1`，需另行配置 HTTPS、允许站点来源和 POST/OPTIONS、Content-Type。站点权限由托管环境控制，不向浏览器传平台密钥。回滚时切回匹配的上一版静态目录与服务。
+
+## 验证与交接
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\ruff.exe check src tests frontend/serve.py
+.\.venv\Scripts\ruff.exe format --check src tests frontend/serve.py
+.\.venv\Scripts\python.exe -m compileall -q src tests frontend/serve.py
 $env:BROWSER_CHANNEL='msedge'
-npm.cmd run check
+npm.cmd --prefix frontend run check
 ```
 
-未安装 Edge 时可用 `npx playwright install chromium` 并保持 BROWSER_CHANNEL 未设置。检查按顺序执行 ESLint 零警告、Node 测试、相对路径生产构建和 Playwright，使用本地 4189 端口。2026-12-12 本地验证：5 组 Node 测试通过；1366×768、1920×1080、390×844 各 3 条流程通过。`test-results` 下保留当次截图和打印 PDF，重跑会刷新。浏览器使用拦截响应，Node 使用临时本地 HTTP 服务，不代表正式后端或生产 CORS 已验证。
+`check` 依次执行 ESLint、Node 测试、构建、Playwright。测试自行启动 4189 端口，使用仓库根目录 `.venv` 中的 Python。其他平台可在 frontend 执行 `npx playwright install chromium` 并不设置 BROWSER_CHANNEL。截图与 PDF 位于 `frontend/test-results`，重跑会替换。
 
-## 演示与验收
-
-1. 选择 Mock，加载案例并启动攻防。展开 R3 计算轨迹，核对固定样例净支付 150 元、预期 200 元。R2 为未验证候选。所有金额和指标均为演示假设，无真实 MCP 或 AgentArts 调用。
-2. 阅读补丁 Diff，应用补丁并复测。检查 v1 → v2、剩余候选、BRS 78 → 26、模拟敞口 12000 → 1200 元、正常样本保留 9/10。导出 Markdown、JSON 或选择打印另存 PDF。复测前导出不应有通过结论。
-3. 修改参数时清除旧结果；自定义输入在 Mock 下需人工复核。清空规则或输入非法金额可检查失败提示。重新加载恢复预设。切换 API 并检查请求失败后无 Mock 回退。
-
-## 与清、Roxy 对接（方案第 9 节草案，待冻结）
-
-`src/mock.js` 提供完整请求与响应示例，`src/api.js` 负责校验。地址留空使用同源，或填写无凭证的 HTTP(S) 服务根地址（可含路径前缀），不含 `/api/v1/chaos`。刷新回到 Mock。请求不带 Cookie 或平台密钥。
-
-- POST `/api/v1/chaos/attack`：`scenario_type=ecommerce_promo`、`raw_rule_text` 字符串、`business_params`（客单价和预算为整数分，成本为 0–10000 基点，预计订单为正整数）、非负整数 `random_seed`。完成时需 `parsed_rules`、`vulnerabilities`、`blue_patches` 数组；有 `rule_id`、前提、步骤与工具输入输出才展示已验证。缺失证据降级候选，不应用该条补丁。
-- POST `/api/v1/chaos/retest`：提交同一 `scenario_id`、`original_rule_version`、`patches`（`target_rule_id`、`after_text`）和原种子。通过要求新版本、`completed`、`passed`、补丁有效、剩余风险列表无高危、正常样本比例与 UX 一致且 ≥80%。缺失条件转人工复核。基线为零时收敛率 N/A。
-- 终态带 `scenario_id`、`rule_version` 字符串和 `status`（`completed`、`needs_review`）；失败用 `failed` 与 `error.message`。可选 BRS 及分项为 0–100，小时曲线为整数分数组，缺失不补零。`queued/pending/running` 暂按 `task_id` 每 800 ms GET `/api/v1/chaos/tasks/{task_id}`，总超时 30 秒。轮询路径和字段需与清确认。
-
-## 部署与回滚
-
-执行 `npm run build`，将 `dist/` 内容整体发布到团队确认的静态站点，入口 `index.html`。保留上版目录以便整体切回。优先同源代理 `/api/v1/chaos/` 至后端。跨域时由后端允许实际站点 Origin、GET/POST/OPTIONS 和 Content-Type，HTTPS 页面使用 HTTPS API。演示设备上刷新入口，分别验证案例、预检、任务 ID、版本和错误，再与 Roxy 的 Trace 对照。当前未提供目标站点、真实后端或 Trace；T2.4 真实联调、T4.3 发布与团队终验仍待完成。
+2026-12-12：本地 Python 39 项、Node 5 组、Edge 三种视口各 4 条流程通过。正常 API 流程直连本地 FastAPI，异常测试单独模拟 404、断网、无效补丁。已验证本机同源部署和开发代理。参赛托管环境、外部演示设备、线上访问权限和 AgentArts 联调仍待团队提供并验收。

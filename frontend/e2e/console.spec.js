@@ -49,56 +49,78 @@ test('案例加载、证据与补丁、复测、三种导出及旧结果清理',
   await expect(page.locator('#feed')).not.toContainText('已验证')
 })
 
-test('输入边界与 API 请求、空结果、异步轮询和失败恢复', async ({ page }) => {
+test('固定案例通过同源 FastAPI 评估、复测与导出', async ({ page }, info) => {
+  const sample = JSON.parse(await readFile('../examples/main_case.json', 'utf8'))
+  const patch = JSON.parse(await readFile('../examples/retest_case.json', 'utf8'))
+  expect(patch.verification.attack_before).toEqual(sample.calculation)
+  expect(patch.original_rule_version).toBe(sample.rule_version)
+  expect(patch.scenario_id).toBe(sample.scenario_id)
+  const run = async (selector, path, payload) => {
+    const response = page.waitForResponse(`**/v1/${path}`, { timeout: 5000 })
+    await page.click(selector, { timeout: 5000 })
+    const res = await response
+    expect(res.status()).toBe(200)
+    expect(res.request().postDataJSON()).toEqual(payload)
+    return res.json()
+  }
   await page.selectOption('#mode', 'api')
+  await expect(page.locator('#rules')).toBeHidden()
+  const a = await run('#run', 'attacks', sample)
+  expect(a.result).toMatchObject({ final_paid_cents: 26800, merchant_loss_cents: 1200, exploit_gain_cents: 3300 })
+  await expect(page.locator('#retest')).toBeVisible()
+  const r = await run('#retest', 'retests', patch)
+  expect(r.result).toMatchObject({ retest_passed: true, post_patch_loss_cents: 0, ux_preservation_score: 0.8 })
+  await expect(page.locator('#status')).toContainText('通过')
+  await expect(page.locator('body')).toContainText('80%')
+  await fits(page)
+  const json = JSON.parse(await save(page, 'json'))
+  expect(json).toMatchObject({ mode: 'api', input: sample, attack: a, retest: r, retest_input: patch })
+  const report = await save(page, 'md')
+  for (const value of ['promo-demo-001', '80%', 'v2']) expect(report).toContain(value)
+  await page.screenshot({ path: info.outputPath('api.png'), fullPage: true })
+  await page.pdf({ path: info.outputPath('api.pdf'), format: 'A4', printBackground: true })
+  await page.reload()
+  await expect(page.locator('#mode')).toHaveValue('mock')
+  await expect(page.locator('#feed')).not.toContainText('promo-demo-001')
+})
+
+test('输入边界、错误地址与恢复', async ({ page }) => {
   for (const [id, invalid] of Object.entries({ rules: ' ', cost: '101', amount: '1.345', orders: '0', budget: '-1', seed: '2.1' })) {
     await page.fill('#' + id, invalid)
     await page.click('#run')
     await expect(page.locator('#error')).toBeVisible()
     await page.click('#load')
   }
-  const results = [{ status: 'failed', message: '服务不可用' }, { status: 'running', task_id: 't1', message: '解析中' },
-    { ...attack, parsed_rules: [], vulnerabilities: [], blue_patches: [], message: '条款'.repeat(500) }, attack, { ...retest, patch_effective: false }]
-  const calls = []
-  await page.route('**/api/v1/chaos/**', route => {
-    calls.push(route.request().postDataJSON())
-    return route.fulfill({ json: results.shift() })
-  })
-  await page.fill('#amount', '12.34')
+  await page.selectOption('#mode', 'api')
+  await page.fill('#base', 'invalid')
   await page.click('#run')
-  await expect(page.locator('#error')).toContainText('服务不可用')
-  expect(calls[0].business_params.average_order_value_cents).toBe(1234)
-  await page.click('#load')
+  await expect(page.locator('#error')).toBeVisible()
+  await page.fill('#base', '')
+  await page.route('**/v1/attacks', route => route.fulfill({ status: 404 }), { times: 1 })
   await page.click('#run')
-  await expect(page.locator('#status')).toHaveText('解析中')
-  await expect(page.locator('#feed')).toContainText('暂无风险')
-  await fits(page)
+  await expect(page.locator('#error')).toContainText('404')
+  await expect(page.locator('[data-format=json]')).toBeDisabled()
   await page.click('#run')
-  await page.click('#retest')
-  await expect(page.locator('#status')).toHaveText('需人工复核')
-  expect(calls.at(-1)).toEqual({ scenario_id: attack.scenario_id, original_rule_version: 'v1', random_seed: example.random_seed,
-    patches: [{ target_rule_id: 'R3', after_text: attack.blue_patches[0].after_text }] })
-  await page.selectOption('#mode', 'mock')
-  await expect(page.locator('#feed')).toBeEmpty()
+  await expect(page.locator('#retest')).toBeVisible()
+  await page.fill('#base', 'http://localhost:8000')
+  await expect(page.locator('#retest')).toBeHidden()
 })
 
-test('复测网络失败可重试，未通过时报告与页面一致', async ({ page }) => {
+test('复测掉线后重试，未达标不能显示通过', async ({ page }) => {
   await page.selectOption('#mode', 'api')
-  await page.fill('#base', 'https://example.test/bridge')
-  await page.route('https://example.test/bridge/api/v1/chaos/attack', route => route.fulfill({ json: { ...attack, max_loss_before_cents: 0 } }))
-  let retry = false
-  await page.route('https://example.test/bridge/api/v1/chaos/retest', route => {
-    if (retry) return route.fulfill({ json: { ...retest, retest_status: 'failed', patch_effective: false, retest_summary: '仍需调整' } })
-    retry = true
-    return route.abort()
-  })
   await page.click('#run')
+  await page.route('**/v1/retests', async route => {
+    const data = route.request().postDataJSON()
+    data.verification.attack_after = data.verification.attack_before
+    const response = await route.fetch({ postData: data })
+    await route.fulfill({ response })
+  })
+  await page.route('**/v1/retests', route => route.abort(), { times: 1 })
+  await page.click('#retest', { timeout: 5000 })
+  await expect(page.locator('#error')).toBeVisible()
   await page.click('#retest')
-  await expect(page.locator('#error')).toContainText('连接失败')
-  expect(await save(page, 'md')).toContain('尚无复测结果')
-  await page.click('#retest')
-  await expect(page.locator('#status')).toHaveText('复测未通过')
-  await expect(page.locator('.pair')).toContainText('N/A')
-  expect(await save(page, 'md')).toContain('复测：未通过')
-  expect(JSON.parse(await save(page, 'json')).retest.exposure_reduction_rate).toBeNull()
+  await expect(page.locator('#status')).toContainText('复核')
+  expect(JSON.parse(await save(page, 'json')).retest.status).toBe('needs_review')
+  await page.selectOption('#mode', 'mock')
+  await expect(page.locator('#feed')).toBeEmpty()
 })
