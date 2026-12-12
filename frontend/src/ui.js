@@ -1,3 +1,6 @@
+import preset from '../../examples/main_case.json' with { type: 'json' }
+import { apiSections } from './report.js'
+
 const el = id => document.getElementById(id)
 const all = query => document.querySelectorAll(query)
 const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -39,6 +42,7 @@ function number(id, name, decimal, min = 0, max = Number.MAX_SAFE_INTEGER) {
 }
 
 export function read() {
+  if (el('mode').value === 'api') return { input: null, mode: 'api', base: el('base').value.trim() }
   const raw_rule_text = el('rules').value.trim()
   if (!raw_rule_text) throw new Error('请输入促销规则或加载案例')
   const business_params = {
@@ -100,28 +104,44 @@ function metrics(a, r) {
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
     ${r ? `<p>正常样本保留 ${escape(r.normal_user_scenarios_preserved)} / ${escape(r.normal_user_scenarios_total)} · MVP 阈值 80%</p>` : ''}`
 }
-export function render({mode, attack: a, retest: r, error, progress}) {
+
+function renderApi(input, a, r) {
+  const sections = apiSections(input ?? preset, a, r)
+  const block = name => sections[name].length ? `<h3>${name}</h3>${sections[name].map(s => `<p>${escape(s)}</p>`).join('')}` : ''
+  const [before, after] = sections.样例补丁
+  const exposure = a?.result.exposure
+  el('fixed').innerHTML = block('固定主案例') + block('模拟参数')
+  el('feed').innerHTML = a ? `${block('计算证据')}
+    <details><summary>计算轨迹与假设</summary>${block('计算轨迹')}${block('输入假设')}</details>
+    <h3>样例补丁 Diff</h3><del>− ${escape(before)}</del><ins>＋ ${escape(after)}</ins>${block('回归复测')}` : ''
+  el('metrics').innerHTML = block('正常用户') + block('模拟资金敞口') + curve(exposure?.hourly_series.map(h => h.max_loss_cents)) +
+    (exposure ? `<details><summary>每小时峰值（分）</summary>${block('小时序列')}</details>` : '')
+}
+
+export function render({mode, input, attack: a, retest: r, error, progress}) {
   const busy = Boolean(progress)
   const mock = mode === 'mock'
-  const review = (r ?? a)?.status === 'needs_review'
-  const verdict = review ? '需人工复核' : {passed: '复测通过', failed: '复测未通过', needs_review: '需人工复核'}[r?.retest_status]
+  const review = (r ?? a)?.status === 'needs_review' || (!mock && r && !r.result.retest_passed)
+  const verdict = review ? '需人工复核' : !mock && r ? '复测通过' : {passed: '复测通过', failed: '复测未通过', needs_review: '需人工复核'}[r?.retest_status]
   const status = progress || (error ? '执行失败' : verdict || (a ? '评估完成' : '待启动'))
-  el('notice').textContent = mock ? 'Mock 模拟 · 固定演示数据，未调用真实服务' : 'API 模式 · 通过项目后端评估'
-  el('endpoint').hidden = mock
+  el('notice').textContent = mock ? 'Mock 模拟 · 固定演示数据，未调用真实服务' : '后端 API · 确定性计算，未调用 AgentArts'
+  el('endpoint').hidden = el('fixed').hidden = mock
+  el('editable').hidden = el('load').hidden = !mock
   el('status').textContent = status
   el('status').className = `badge ${error ? 'high' : busy ? '' : review || verdict === '复测未通过' ? 'medium' : a ? 'good' : ''}`
   el('error').hidden = !error
   el('error').textContent = error || ''
   for (const control of all('select, input, textarea, button')) control.disabled = busy
   for (const button of all('[data-format]')) button.disabled = !a || busy
-  el('retest').hidden = !a?.blue_patches?.length || a.status !== 'completed' || Boolean(r)
+  el('retest').hidden = a?.status !== 'completed' || (mock ? !a.blue_patches?.length : a.evidence_status !== 'verified') || Boolean(r)
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
   el('hint').textContent = busy ? '正在等待评估结果' : error ? '请检查提示后重新启动' : '确认规则与参数后启动，查看风险证据和修补建议。'
-  const steps = ['规则解析', '风险识别', '证据裁决', '补丁建议', '回归复测']
-  const reached = [a?.parsed_rules?.length, a?.vulnerabilities?.length, a?.vulnerabilities?.some(v => v.status === 'verified'), a?.blue_patches?.length, r]
+  const steps = !mock ? ['主案例', '金额计算', '证据状态', '样例补丁', '回归复测'] : ['规则解析', '风险识别', '证据裁决', '补丁建议', '回归复测']
+  const reached = !mock ? [true, a, a, a, r] : [a?.parsed_rules?.length, a?.vulnerabilities?.length, a?.vulnerabilities?.some(v => v.status === 'verified'), a?.blue_patches?.length, r]
   el('stages').innerHTML = steps.map((s, i) => `<li class="${reached[i] ? 'done' : ''}"><b>${i + 1}</b>${s}</li>`).join('')
-  el('parsed').innerHTML = rules(a)
+  el('parsed').innerHTML = mock ? rules(a) : ''
+  if (!mock) return renderApi(input, a, r)
   el('feed').innerHTML = feed(a, r, verdict)
   el('metrics').innerHTML = metrics(a, r)
 }

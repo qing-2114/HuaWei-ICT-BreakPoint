@@ -1,11 +1,14 @@
 import { bind, read, render, setInput } from './ui.js'
-import { request, validate } from './api.js'
+import { request } from './api.js'
 import { markdown } from './report.js'
+import assessment from '../../examples/main_case.json'
+import verification from '../../examples/retest_case.json'
 import * as mock from './mock.js'
 
 let state
 function reset() {
-  state = { mode: document.querySelector('#mode').value, input: null, attack: null, retest: null, error: '', progress: '' }
+  const mode = document.querySelector('#mode').value
+  state = { mode, input: mode === 'api' ? assessment : null, attack: null, retest: null, error: '', progress: '' }
   render(state)
 }
 function load() {
@@ -19,10 +22,10 @@ function progress(message) {
 async function simulate(action, body) {
   await new Promise(resolve => setTimeout(resolve, 550))
   if (action === 'attack' && !mock.matches(body)) {
-    return validate(action, { scenario_id: 'DEMO-CUSTOM', rule_version: 'v1', status: 'needs_review',
-      message: 'Mock 仅支持固定案例。请加载案例或切换后端 API 评估自定义输入。' }, body)
+    return { scenario_id: 'DEMO-CUSTOM', rule_version: 'v1', status: 'needs_review',
+      message: 'Mock 仅支持固定案例。请重新加载案例；自定义规则暂未接入解析服务。' }
   }
-  return validate(action, mock[action], body)
+  return mock[action]
 }
 async function execute(action) {
   if (state.progress) return
@@ -30,17 +33,15 @@ async function execute(action) {
   state.error = ''
   try {
     const { input, mode, base } = read()
-    state.input = input
-    const a = state.attack
-    const body = action === 'attack' ? input : {
-      scenario_id: a.scenario_id, original_rule_version: a.rule_version, random_seed: input.random_seed,
-      patches: a.blue_patches.map(({ target_rule_id, after_text }) => ({ target_rule_id, after_text }))
+    if (mode === 'mock') state.input = input
+    progress(action === 'attack' ? '正在评估' : '正在复测')
+    const response = mode === 'mock' ? await simulate(action, input)
+      : await request(action, action === 'attack' ? assessment : verification, base)
+    if (mode === 'api' && action === 'retest') {
+      const effective = state.attack.result.merchant_loss_cents > 0 && response.result.post_patch_loss_cents === 0
+      if (effective !== response.result.patch_effective) throw new Error('复测与原始评估的商家损失不一致')
     }
-    progress(a ? '正在复测' : '正在评估')
-    const result = mode === 'mock' ? await simulate(action, body) : await request(action, body, base, progress)
-    if (a) result.exposure_reduction_rate = a.max_loss_before_cents > 0 && result.max_loss_after_cents != null
-      ? (a.max_loss_before_cents - result.max_loss_after_cents) / a.max_loss_before_cents : null
-    state[action] = result
+    state[action] = response
   } catch (error) {
     state.error = error.message
   } finally {
@@ -50,7 +51,11 @@ async function execute(action) {
 function download(format) {
   if (format === 'print') return window.print()
   const json = format === 'json'
-  const file = new Blob([json ? JSON.stringify({ ...state, exposure_basis: '参数化模拟，非实际损失' }, null, 2) : markdown(state)], { type: json ? 'application/json' : 'text/markdown;charset=utf-8' })
+  const report = { ...state, exposure_basis: '参数化模拟，非实际损失' }
+  if (state.mode === 'api' && state.retest) report.retest_input = verification
+  const file = new Blob([json ? JSON.stringify(report, null, 2) : markdown(report)], {
+    type: json ? 'application/json' : 'text/markdown;charset=utf-8'
+  })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(file)
   link.download = `BreakPoint-${state.mode}-${state.attack.scenario_id}.${format}`
