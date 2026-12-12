@@ -1,7 +1,5 @@
-// Node-only contract replay. No browser, package installation or network.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-// Frozen consumer from 7596713. Retain all five checks for the proposed chaos API.
 import { request, validate } from '../tests/fixtures/chaos_v1.mjs'
 import { request as currentRequest } from '../../frontend/src/api.js'
 
@@ -31,15 +29,12 @@ try {
       return Response.json(response)
     }
     if (status === 'failed') {
-      // The real read() throws before validate() for a failed response.
       await assert.rejects(request(action, body), error => error.message === response.error.message)
     } else {
       assert.deepEqual(validate(action, response, body), response)
       assert.deepEqual(await request(action, body), response)
     }
     assert.equal(calls, 1)
-    // Current v1 is a calculation API. Passing a flat workflow result to it
-    // must fail, even for a completed attack or a passing retest.
     const file = action === 'attack' ? 'main_case' : 'retest_case'
     const input = JSON.parse(readFileSync(new URL('../../../../examples/' + file + '.json', examples), 'utf8'))
     let currentCalls = 0
@@ -59,7 +54,6 @@ try {
   globalThis.fetch = original
 }
 
-// Optional in-process FastAPI responses, supplied by check_v1.py.
 if (process.argv[2] === '--native') {
   const exchanges = JSON.parse(readFileSync(0, 'utf8'))
   assert.deepEqual(exchanges.map(x => x.action), ['attack', 'retest'])

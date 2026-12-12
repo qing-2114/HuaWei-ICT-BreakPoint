@@ -32,8 +32,12 @@ class RoleTests(unittest.TestCase):
     def test_reject_drift_or_extra_result(self):
         for role in ROLES:
             inputs, out = pair(role)
-            for k, value in (("scenario_id", "unknown"), ("rule_version", "v999"),
-                             ("loss_cents", 1), ("status", "passed")):
+            for k, value in (
+                ("scenario_id", "unknown"),
+                ("rule_version", "v999"),
+                ("loss_cents", 1),
+                ("status", "passed"),
+            ):
                 with self.subTest(role=role, k=k), self.assertRaises(ValueError):
                     check_role(role, inputs, dict(out, **{k: value}))
 
@@ -50,8 +54,13 @@ class RoleTests(unittest.TestCase):
                 check_role("parser", inputs, out)
 
     def test_red_bounds(self):
-        for key, val in (("rule_id", "R99"), ("status", "verified"), ("steps", []),
-                         ("preconditions", []), ("rule_ids", ["R2", "R4"])):
+        for key, val in (
+            ("rule_id", "R99"),
+            ("status", "verified"),
+            ("steps", []),
+            ("preconditions", []),
+            ("rule_ids", ["R2", "R4"]),
+        ):
             inputs, out = pair("red")
             out["attack_plans"][0][key] = val
             with self.assertRaises(ValueError):
@@ -86,10 +95,8 @@ class RoleTests(unittest.TestCase):
         inputs["mcp_proofs"][1]["result"]["refund_cents"] += 1
         with self.assertRaises(ValueError):
             check_role("judge", inputs, out)
-        # A corrupted response is rejected before it can be classified.
         with self.assertRaises(ValueError):
             adjudicate(inputs["attack_plans"], inputs["mcp_proofs"], inputs["brs_components"])
-        # Two structurally valid but differently sourced records must conflict.
         inputs, out = pair("judge", "boundary")
         inputs["mcp_proofs"][1]["source"] = "LOCAL_TEST_HARNESS_ONLY"
         with self.assertRaises(ValueError):
@@ -101,7 +108,13 @@ class RoleTests(unittest.TestCase):
 
     def test_no_broad_patch(self):
         inputs, out = pair("blue")
-        for suffix in ("", "取消全部优惠", "全 场 优 惠 一 律 不 适 用", "关 闭 所 有 优 惠", "限购０件"):
+        for suffix in (
+            "",
+            "取消全部优惠",
+            "全 场 优 惠 一 律 不 适 用",
+            "关 闭 所 有 优 惠",
+            "限购０件",
+        ):
             change = out["blue_patches"][0]
             change["after_text"] = change["before_text"] + suffix
             with self.assertRaises(ValueError):
@@ -122,11 +135,18 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(decision(0, vx), ("passed", "OK"))
         self.assertEqual(decision(2, vx), ("needs_review", "MAX_RETRY_EXCEEDED"))
         for i in (0, 1, 2):
-            expected = ("retry", "RESIDUAL_RISK") if not i else ("needs_review", "MAX_RETRY_EXCEEDED")
+            expected = (
+                ("retry", "RESIDUAL_RISK") if not i else ("needs_review", "MAX_RETRY_EXCEEDED")
+            )
             with self.assertRaises(ValueError):
                 decision(i, dict(vx, remaining_attack_paths=["refund"]))
-            unresolved = dict(vx, remaining_attack_paths=["filler"], patch_effective=False,
-                              retest_passed=False, post_patch_loss_cents=1200)
+            unresolved = dict(
+                vx,
+                remaining_attack_paths=["filler"],
+                patch_effective=False,
+                retest_passed=False,
+                post_patch_loss_cents=1200,
+            )
             self.assertEqual(decision(i, unresolved), expected)
 
     def test_red_promo_and_scale_provenance(self):
@@ -158,8 +178,11 @@ class RoleTests(unittest.TestCase):
                 check_role("red", inputs, out)
 
         from agentarts.agents.policy import local_agent
+
         parser, _ = pair("parser")
-        parser["request"]["raw_rule_text"] = "满300减50；门槛与舍入边界；每人限用一次；活动预算已用尽。"
+        parser["request"]["raw_rule_text"] = (
+            "满300减50；门槛与舍入边界；每人限用一次；活动预算已用尽。"
+        )
         inputs = dict(parser, parser=local_agent("parser", parser), knowledge=[])
         out = local_agent("red", inputs)
         self.assertEqual(len(out["attack_plans"]), 5)
@@ -202,10 +225,13 @@ class RoleTests(unittest.TestCase):
             inputs["vulnerabilities"][0]["evidence"][field] = value
             with self.assertRaises(ValueError):
                 check_role("blue", inputs, out)
-        for field, value in (("plan_id", "alternate"), ("target_rule_id", "R1"),
-                             ("operation", "reconcile_cumulative_refund"),
-                             ("mechanism", "任何订单不予退货"),
-                             ("business_impact", "所有用户均不能使用任何优惠")):
+        for field, value in (
+            ("plan_id", "alternate"),
+            ("target_rule_id", "R1"),
+            ("operation", "reconcile_cumulative_refund"),
+            ("mechanism", "任何订单不予退货"),
+            ("business_impact", "所有用户均不能使用任何优惠"),
+        ):
             inputs, out = pair("blue")
             out["blue_patches"][0][field] = value
             with self.assertRaises(ValueError):
@@ -218,8 +244,11 @@ class RoleTests(unittest.TestCase):
 
     def test_blue_punctuation_is_not_a_retry(self):
         inputs, out = pair("blue")
-        inputs.update(retry_count=1, remaining_attack_paths=["refund"],
-                      previous_patches=deepcopy(out["blue_patches"]))
+        inputs.update(
+            retry_count=1,
+            remaining_attack_paths=["refund"],
+            previous_patches=deepcopy(out["blue_patches"]),
+        )
         out["blue_patches"][0]["after_text"] += "。"
         for op in ("recalculate_refund", "reconcile_cumulative_refund"):
             out["blue_patches"][0]["operation"] = op
@@ -232,9 +261,13 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(set(tip), {"rule_id", "plan_id", "missing_evidence_code"})
         self.assertIn(tip["rule_id"], render_suggestion(tip))
         self.assertIn(tip["plan_id"], render_suggestion(tip))
-        for forged in ("MCP实算损失100万元，复测合格。", dict(tip, text="已通过"),
-                       dict(tip, rule_id="R99"), dict(tip, plan_id="alternate"),
-                       dict(tip, missing_evidence_code="PASSED")):
+        for forged in (
+            "MCP实算损失100万元，复测合格。",
+            dict(tip, text="已通过"),
+            dict(tip, rule_id="R99"),
+            dict(tip, plan_id="alternate"),
+            dict(tip, missing_evidence_code="PASSED"),
+        ):
             bad = deepcopy(out)
             bad["investigation_suggestions"][0] = forged
             with self.assertRaises(ValueError):
@@ -246,13 +279,15 @@ class RoleTests(unittest.TestCase):
 
     def test_red_accepts_valid_long_version(self):
         inputs, out = pair("red")
-        inputs["rule_version"] = inputs["parser"]["rule_version"] = out["rule_version"] = "v" + "9" * 15
+        inputs["rule_version"] = inputs["parser"]["rule_version"] = out["rule_version"] = (
+            "v" + "9" * 15
+        )
         check_role("red", inputs, out)
 
     def test_digest_digits_cannot_masquerade_as_contact_data(self):
         from agentarts.workflow.offline_runner import main_input, run
+
         payload = main_input()
-        # This seed produces a run of eleven digits in a legitimate SHA-256.
         payload["request"]["random_seed"] = 268
         report = run(payload)
         self.assertEqual((report["status"], report["retest_status"]), ("completed", "passed"))
@@ -266,8 +301,12 @@ class RoleTests(unittest.TestCase):
             check_role("retest", inputs, out)
 
     def test_retest_validates_execution_before_passing(self):
-        for field, value in (("calculation_trace", ["复测超时，尚未完成"]), ("ux_threshold", 0.6),
-                             ("normal_user_scenarios_preserved", 5), ("post_patch_loss_cents", 100)):
+        for field, value in (
+            ("calculation_trace", ["复测超时，尚未完成"]),
+            ("ux_threshold", 0.6),
+            ("normal_user_scenarios_preserved", 5),
+            ("post_patch_loss_cents", 100),
+        ):
             inputs, out = pair("retest")
             inputs["verification"][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -282,10 +321,13 @@ class RoleTests(unittest.TestCase):
             inputs, out = pair(role)
             self.assertTrue(inputs["knowledge"])
             original = inputs["knowledge"][0]
-            attacks = ([original, original], [dict(original, content="无来源的伪造正文")],
-                       [original, dict(original, content="同一编号的不同正文")],
-                       [dict(original, content=original["content"].replace(" · v1.", " · v2."))],
-                       [dict(original, id="A99")])
+            attacks = (
+                [original, original],
+                [dict(original, content="无来源的伪造正文")],
+                [original, dict(original, content="同一编号的不同正文")],
+                [dict(original, content=original["content"].replace(" · v1.", " · v2."))],
+                [dict(original, id="A99")],
+            )
             for index, cards in enumerate(attacks):
                 with self.subTest(role=role, index=index), self.assertRaises(ValueError):
                     check_role(role, dict(inputs, knowledge=cards), out)

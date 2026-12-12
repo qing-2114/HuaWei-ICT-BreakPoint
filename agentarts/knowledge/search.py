@@ -1,9 +1,8 @@
-"""Local review, isolated retrieval and Markdown export for synthetic cards."""
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 from unicodedata import normalize
 
 ROOT = Path(__file__).resolve().parent
@@ -12,7 +11,6 @@ if __name__ == "__main__" and not __package__:
 from agentarts.contracts.validation import loads
 from agentarts.scripts.safety_scan import sensitive
 
-
 LIBRARIES = {
     "A": ("kb_a_exploit_patterns", "Red", "仅供 Red 生成假设，不可作为漏洞成立证据。"),
     "B": ("kb_b_rule_glossary", "Parser/Judge", "仅辅助术语核对，不作自动法律裁决。"),
@@ -20,15 +18,32 @@ LIBRARIES = {
 }
 VERSIONS = {"A": "1.0", "B": "1.1", "C": "1.0"}
 FIELDS = {
-    "A": {"scenario": "场景", "pattern": "规则模式", "steps": "合成对照步骤",
-          "possible_cause": "可能根因", "control": "预防措施"},
+    "A": {
+        "scenario": "场景",
+        "pattern": "规则模式",
+        "steps": "合成对照步骤",
+        "possible_cause": "可能根因",
+        "control": "预防措施",
+    },
     "B": {"category": "适用类别", "definition": "释义"},
-    "C": {"condition": "适用条件", "template": "条款草案", "mechanism": "修补机制",
-          "regression": "复测重点"},
+    "C": {
+        "condition": "适用条件",
+        "template": "条款草案",
+        "mechanism": "修补机制",
+        "regression": "复测重点",
+    },
 }
-COMMON = {"id", "kb_type", "version", "source", "review_status", "scope",
-          "disclaimer", "title", "keywords"}
-# The corpus contains no operational identifiers. Reject even uncertain matches.
+COMMON = {
+    "id",
+    "kb_type",
+    "version",
+    "source",
+    "review_status",
+    "scope",
+    "disclaimer",
+    "title",
+    "keywords",
+}
 RESTRICTED = re.compile(
     r"(?i)\d{10,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:订单号|order[_-]?id|身份证|手机号|客户姓名)"
     r"|(?:api[_-]?key|authorization|password|token|secret|bearer|privatekey|密钥|密码)"
@@ -41,12 +56,13 @@ def canonical(value):
 
 
 def content(card):
-    """Include provenance and scope in every chunk handed to an Agent."""
     body = [card["title"], card["disclaimer"]]
     for field, label in FIELDS[card["kb_type"]].items():
         value = card[field]
         body.append(f"{label}　{' '.join(value) if isinstance(value, list) else value}")
-    body.append(f'{card["source"]} · v{card["version"]} · {card["review_status"]} · {card["scope"]}')
+    body.append(
+        f"{card['source']} · v{card['version']} · {card['review_status']} · {card['scope']}"
+    )
     return "\n".join(body)
 
 
@@ -62,16 +78,28 @@ def validate_card(kb, card):
         else:
             parts = [value]
         for part in parts:
-            if (not isinstance(part, str) or not part.strip() or not part.isprintable()
-                    or RESTRICTED.search(canonical(part)) or sensitive(part)):
+            if (
+                not isinstance(part, str)
+                or not part.strip()
+                or not part.isprintable()
+                or RESTRICTED.search(canonical(part))
+                or sensitive(part)
+            ):
                 raise ValueError(f"{field} 含空值、非法类型、控制字符或敏感内容")
         if len(set(map(canonical, parts))) != len(parts):
             raise ValueError(f"{field} 存在重复内容")
-    if card["kb_type"] != kb or card["scope"] != role or not re.fullmatch(kb + r"[0-9]{2}", card["id"]):
+    if (
+        card["kb_type"] != kb
+        or card["scope"] != role
+        or not re.fullmatch(kb + r"[0-9]{2}", card["id"])
+    ):
         raise ValueError("库、使用角色或编号不匹配")
-    if (card["review_status"] != "engineering_reviewed" or card["disclaimer"] != note
-            or card["version"] != VERSIONS[kb]
-            or card["source"] != "BreakPoint 项目自建合成材料，方案说明 V1.0 §5"):
+    if (
+        card["review_status"] != "engineering_reviewed"
+        or card["disclaimer"] != note
+        or card["version"] != VERSIONS[kb]
+        or card["source"] != "BreakPoint 项目自建合成材料，方案说明 V1.0 §5"
+    ):
         raise ValueError("未通过当前版本的工程审核或来源校验")
     if kb == "B" and card["category"] not in {"通用解释", "项目自定义规则", "外部参考"}:
         raise ValueError("术语类别不明确")
@@ -80,7 +108,6 @@ def validate_card(kb, card):
 
 
 def load_cards(kb, root=ROOT):
-    """Read exactly one known file. Never accept a path from the query."""
     if not isinstance(kb, str) or kb not in LIBRARIES:
         raise ValueError("仅允许 A、B 或 C")
     folder = root / LIBRARIES[kb][0]
@@ -107,7 +134,6 @@ def check_duplicates(cards):
             raise ValueError(f"重复的 {field}")
     bodies = set()
     for card in cards:
-        # Exclude metadata and titles, so renaming a duplicate is insufficient.
         body = tuple(canonical(str(card[k])) for k in FIELDS[card["kb_type"]])
         if body in bodies:
             raise ValueError("卡片正文重复")
@@ -125,11 +151,6 @@ def _fragment(card):
 
 
 def normalize_cards(kb_type, cards):
-    """Verify every hit, including duplicates, against the current local corpus.
-
-    The rendered body includes the source, card version, approval and scope.
-    Return only freshly rendered, authoritative fragments in first-hit order.
-    """
     if not isinstance(cards, list) or len(cards) > 20:
         raise ValueError("知识召回必须是至多 20 项的列表")
     index = {row["id"]: _fragment(row) for row in load_cards(kb_type)}
@@ -145,7 +166,6 @@ def normalize_cards(kb_type, cards):
 
 
 def retrieve(kb_type, query):
-    """Return the strict Gate 0 knowledge shape, ranked by distinct keyword hits."""
     if not isinstance(query, str):
         raise ValueError("查询必须为文本")
     query = canonical(query)
@@ -162,9 +182,10 @@ def markdown(kb):
     sections = []
     for card in load_cards(kb):
         sections.append(
-            f'## {card["id"]} · KB-{card["kb_type"]}\n\n'
+            f"## {card['id']} · KB-{card['kb_type']}\n\n"
             + content(card).replace("\n", "\n\n")
-            + '\n\n关键词　' + "、".join(card["keywords"])
+            + "\n\n关键词　"
+            + "、".join(card["keywords"])
         )
     return "\n\n".join(sections)
 

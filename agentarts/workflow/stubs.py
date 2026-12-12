@@ -1,10 +1,23 @@
-"""Explicit fault injection only. Never selected by the default runner."""
+import json
 from copy import deepcopy
 from functools import lru_cache
-import json
 
 from agentarts.agents.policy import local_agent
-from agentarts.workflow.adapter import SIM, EST, VERIFY, RISK, local_transport
+from agentarts.workflow.adapter import (
+    EST as EST,
+)
+from agentarts.workflow.adapter import (
+    RISK as RISK,
+)
+from agentarts.workflow.adapter import (
+    SIM as SIM,
+)
+from agentarts.workflow.adapter import (
+    VERIFY as VERIFY,
+)
+from agentarts.workflow.adapter import (
+    local_transport,
+)
 
 
 def agent_stub(role, payload):
@@ -17,12 +30,10 @@ def _response(name, encoded):
 
 
 def tool_stub(name, request):
-    """Return an isolated, mutable recording for tests of failure branches."""
     return deepcopy(_response(name, json.dumps(request, sort_keys=True, allow_nan=False)))
 
 
 class PatchActivationFault:
-    """Test-only transport. A missed activation replays the original order on both tools."""
     def __init__(self, transport, rounds):
         self.transport = transport
         self.rounds = frozenset(rounds)
@@ -34,11 +45,18 @@ class PatchActivationFault:
 
 
 def fault_verification(result, *, residual=False, kept=4):
-    """Coherent negative control for the routing tests. No successful evidence added."""
     loss = 1200 if residual else 0
-    return dict(result, patch_effective=not residual, retest_passed=not residual and kept >= 4,
-                post_patch_loss_cents=loss, remaining_attack_paths=["filler"] if residual else [],
-                normal_user_scenarios_preserved=kept, ux_preservation_score=kept / 5,
-                calculation_trace=[result["calculation_trace"][0],
-                                   f"post_patch_merchant_loss={loss} cents",
-                                   f"normal_user_scenarios_preserved={kept}/5"])
+    return dict(
+        result,
+        patch_effective=not residual,
+        retest_passed=not residual and kept >= 4,
+        post_patch_loss_cents=loss,
+        remaining_attack_paths=["filler"] if residual else [],
+        normal_user_scenarios_preserved=kept,
+        ux_preservation_score=kept / 5,
+        calculation_trace=[
+            result["calculation_trace"][0],
+            f"post_patch_merchant_loss={loss} cents",
+            f"normal_user_scenarios_preserved={kept}/5",
+        ],
+    )

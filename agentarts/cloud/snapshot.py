@@ -1,5 +1,3 @@
-"""Check the v1.0.0 business graph without loading any remote code or credentials."""
-
 import argparse
 import hashlib
 import json
@@ -44,7 +42,6 @@ def digest(code):
 
 
 def project(dsl):
-    """Reduce a native serial graph to comparable business fields in memory."""
     nodes = {}
     for node in dsl["nodes"]:
         key = node["id"]

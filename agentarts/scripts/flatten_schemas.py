@@ -1,7 +1,6 @@
-"""Export portable Draft 2020-12 role contracts, with no external or local refs."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
@@ -19,7 +18,6 @@ def expand(node, defs):
     result = {k: expand(v, defs) for k, v in node.items() if k != "$ref"}
     if "$ref" in node:
         target = expand(defs[node["$ref"].split("/")[-1]], defs)
-        # $ref siblings constrain the target as well. Never overwrite its properties.
         return {"allOf": [target, result]} if result else target
     return result
 
@@ -29,9 +27,14 @@ def exports():
     for role in ("parser", "red", "judge", "blue", "retest"):
         for direction in ("input", "output"):
             name = role + "_" + direction
-            yield ROOT / "agents" / role / (direction + ".flat.json"), {
-                "$schema": DRAFT, "title": name, **expand(defs[name], defs),
-            }
+            yield (
+                ROOT / "agents" / role / (direction + ".flat.json"),
+                {
+                    "$schema": DRAFT,
+                    "title": name,
+                    **expand(defs[name], defs),
+                },
+            )
 
 
 if __name__ == "__main__":

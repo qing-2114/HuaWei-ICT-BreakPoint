@@ -1,6 +1,5 @@
-"""Local deterministic engine. Only the optional stdio server imports the MCP SDK."""
-from pathlib import Path
 import re
+from pathlib import Path
 
 from agentarts.contracts.validation import loads, validate, validate_structure
 
@@ -9,7 +8,6 @@ try:
 except ModuleNotFoundError as exc:
     if exc.name != "breakpoint_mcp":
         raise
-    # Direct execution from the repository root without PYTHONPATH=src.
     from src.breakpoint_mcp import promo, risk
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +20,6 @@ _MODULES = {SIM: promo, VERIFY: promo, EST: risk, RISK: risk}
 
 
 def _check_engine():
-    """Do not label an unrelated, installed package as the repository engine."""
     source = ROOT / "src/breakpoint_mcp"
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     version = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', project)
@@ -38,16 +35,13 @@ _check_engine()
 
 
 def local_transport(name, request):
-    """Dispatch the same single payload used by the four FastMCP wrappers."""
     if name not in _MODULES:
         raise ValueError("未知 MCP 工具")
     return getattr(_MODULES[name], name)(request)
 
 
 def approved_scenarios():
-    """Read 清's authoritative file and check each published expectation by execution."""
     data = loads((ROOT / "examples/normal_user_baseline.json").read_text(encoding="utf-8"))
-    # The authoritative file is the reference used by validate("normal_user_baseline", ...).
     validate_structure("normal_user_baseline", data)
     seen = set()
     for row in data["scenarios"]:
@@ -76,7 +70,6 @@ def approved_scenarios():
 
 
 def check_normal(normal):
-    """Do not approve structurally similar user submissions or draft scenarios."""
     if not isinstance(normal, list) or not 1 <= len(normal) <= 100:
         raise ValueError("正常样本数量错误")
     for row in normal:

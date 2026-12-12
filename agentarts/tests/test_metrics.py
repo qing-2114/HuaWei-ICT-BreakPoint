@@ -1,16 +1,21 @@
-from copy import deepcopy
 import unittest
+from copy import deepcopy
 
 from agentarts.agents.guards import check_role
 from agentarts.agents.parser.guard import parse_fixture
 from agentarts.contracts.validation import validate
 from agentarts.workflow.metrics_validator import (
-    WEIGHTS, brs, digest, evidence_completeness_bps, reduction, validate_report,
+    WEIGHTS,
+    brs,
+    digest,
+    evidence_completeness_bps,
+    reduction,
+    validate_report,
 )
-from agentarts.workflow.offline_runner import main_input, read, run, tool_stub, SIMULATE
+from agentarts.workflow.offline_runner import SIMULATE, main_input, read, run, tool_stub
 from agentarts.workflow.stubs import agent_stub
 
-PARTS = dict(exposure=80, exploitability=60, scope=50, confidence=90)
+PARTS = {"exposure": 80, "exploitability": 60, "scope": 50, "confidence": 90}
 
 
 class MetricTests(unittest.TestCase):
@@ -21,7 +26,9 @@ class MetricTests(unittest.TestCase):
     def test_brs_weights_and_extremes(self):
         self.assertEqual(brs(PARTS), 71)
         self.assertEqual(self.result["brs_score_before"], 71)
-        for field, value in zip(("exposure", "exploitability", "scope", "confidence"), (35, 25, 20, 20)):
+        for field, value in zip(
+            ("exposure", "exploitability", "scope", "confidence"), (35, 25, 20, 20), strict=True
+        ):
             self.assertEqual(brs({**dict.fromkeys(WEIGHTS, 0), field: 100}), value)
         for n in (0, 0.1, 99.99, 100):
             self.assertEqual(brs(dict.fromkeys(WEIGHTS, n)), n)
@@ -35,15 +42,19 @@ class MetricTests(unittest.TestCase):
             self.assertEqual(brs(incomplete), "N/A")
             self.assertEqual(brs(dict(incomplete, **{k: "N/A"})), "N/A")
         self.assertEqual(run(main_input(), components=incomplete)["brs_score_before"], "N/A")
-        self.assertEqual(run(main_input(), components=PARTS, transport=None)["brs_score_before"], "N/A")
+        self.assertEqual(
+            run(main_input(), components=PARTS, transport=None)["brs_score_before"], "N/A"
+        )
         self.assertEqual(self.result["brs_score_after"], "N/A")
 
     def test_partial_evidence_never_passes(self):
         seen = []
+
         def mixed(name, args):
             if name == SIMULATE:
                 seen.append(args["exploit_action"])
             return tool_stub(name, args)
+
         case = main_input()
         case["request"]["raw_rule_text"] += "；每人限用一次"
         report = run(case, components=PARTS, transport=mixed)
@@ -74,9 +85,15 @@ class MetricTests(unittest.TestCase):
 
     def test_exposure_change_bps(self):
         for before, after, expected in [
-            (0, 0, "N/A"), (0, 30000, "N/A"), (30000, 0, 10000), (29999, 29999, 0),
-            (30000, 29999, 0), (30000, 10000, 6667), (20000, 19999, 1),
-            (20000, 20001, -1), (1, 2, -10000),
+            (0, 0, "N/A"),
+            (0, 30000, "N/A"),
+            (30000, 0, 10000),
+            (29999, 29999, 0),
+            (30000, 29999, 0),
+            (30000, 10000, 6667),
+            (20000, 19999, 1),
+            (20000, 20001, -1),
+            (1, 2, -10000),
         ]:
             self.assertEqual(reduction(before, after), expected)
         for bad in (True, -1, 1.0, [], "0", None):
@@ -92,7 +109,9 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(result["max_loss_before_cents"], 0)
         self.assertEqual(result["exposure_reduction_bps"], "N/A")
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(validate_report(result, expected_input=request)["exposure_reduction_bps"], "N/A")
+        self.assertEqual(
+            validate_report(result, expected_input=request)["exposure_reduction_bps"], "N/A"
+        )
 
     def test_disclaimer_seed_and_parameters_required(self):
         for key in ("disclaimer", "random_seed", "simulation_params", "business_params"):
@@ -130,8 +149,9 @@ class MetricTests(unittest.TestCase):
         ):
             out = deepcopy(self.result)
             mutate(out)
-            # Even after updating the report digest, semantic checks must reject drift.
-            out["trace"][-2]["input_digest"] = digest({k: v for k, v in out.items() if k != "trace"})
+            out["trace"][-2]["input_digest"] = digest(
+                {k: v for k, v in out.items() if k != "trace"}
+            )
             with self.subTest(change=mutate), self.assertRaises(ValueError):
                 validate_report(out)
 
@@ -145,10 +165,19 @@ class MetricTests(unittest.TestCase):
     def test_blue_must_change_actual_clause(self):
         report = self.result
         ctx = {k: report[k] for k in ("scenario_id", "rule_version")}
-        inputs = dict(**ctx, parser=agent_stub("parser", dict(main_input(), knowledge=[])), candidates=[],
-                      vulnerabilities=report["vulnerabilities"], knowledge=[], retry_count=1,
-                      previous_patches=report["blue_patches"], remaining_attack_paths=["refund"])
-        out = dict(**ctx, blue_patches=deepcopy(report["blue_patches"])[::-1], investigation_suggestions=[])
+        inputs = dict(
+            **ctx,
+            parser=agent_stub("parser", dict(main_input(), knowledge=[])),
+            candidates=[],
+            vulnerabilities=report["vulnerabilities"],
+            knowledge=[],
+            retry_count=1,
+            previous_patches=report["blue_patches"],
+            remaining_attack_paths=["refund"],
+        )
+        out = dict(
+            **ctx, blue_patches=deepcopy(report["blue_patches"])[::-1], investigation_suggestions=[]
+        )
         out["blue_patches"][0]["mechanism"] += "已修改"
         with self.assertRaises(ValueError):
             check_role("blue", inputs, out)
@@ -160,9 +189,12 @@ class MetricTests(unittest.TestCase):
 
     def test_attack_requires_evidence_when_completed(self):
         from agentarts.contracts.validation import SCHEMA, loads
+
         fixture = loads((SCHEMA.parent / "examples/positive.json").read_text(encoding="utf-8"))
         with self.assertRaises(ValueError):
-            validate("attack_response", dict(fixture["attack_response"], error=None, status="completed"))
+            validate(
+                "attack_response", dict(fixture["attack_response"], error=None, status="completed")
+            )
         with self.assertRaises(ValueError):
             validate("text", "坏字符\ud800")
 
@@ -172,6 +204,7 @@ class MetricTests(unittest.TestCase):
             if name == SIMULATE:
                 result["calculation_trace"] = ["Authori" + "zation" + " sensitive diagnostic"]
             return result
+
         out = run(main_input(), transport=contaminated)
         self.assertEqual(out["error"]["code"], "INVALID_MCP_RESPONSE")
         self.assertNotIn("sensitive diagnostic", str(out))

@@ -30,7 +30,7 @@ def _text(value: Any, name: str, maximum: int = 64) -> str:
     return value
 
 
-def _validate(payload: Any) -> dict:
+def _validate(payload: Any, *, ordered_rules: bool = True) -> dict:
     data = _object(
         payload,
         {
@@ -68,7 +68,7 @@ def _validate(payload: Any) -> dict:
     stages = {"threshold_off": 0, "member_rate": 1, "coupon": 2}
     previous_stage = -1
     for index, rule in enumerate(rules):
-        if not isinstance(rule, dict) or rule.get("type") not in stages:
+        if not isinstance(rule, dict) or rule.get("type") not in tuple(stages):
             raise ValueError(f"promotion_rules[{index}].type is unsupported")
         kind = rule["type"]
         fields = {
@@ -81,7 +81,7 @@ def _validate(payload: Any) -> dict:
         if rule_id in rule_ids:
             raise ValueError("rule_id values must be unique")
         rule_ids.add(rule_id)
-        if stages[kind] < previous_stage:
+        if ordered_rules and stages[kind] < previous_stage:
             raise ValueError("promotion rules must follow threshold_off, member_rate, coupon order")
         previous_stage = stages[kind]
         if kind == "threshold_off":
@@ -101,9 +101,13 @@ def _validate(payload: Any) -> dict:
     policy = _object(
         data["refund_policy"],
         {"recalculate_or_claw_back_benefit"},
-        set(),
+        {"cumulative"},
         "refund_policy",
     )
+    if "cumulative" in policy and (
+        policy["cumulative"] is not True or not policy["recalculate_or_claw_back_benefit"]
+    ):
+        raise ValueError("cumulative refunds require recalculation")
     if type(policy["recalculate_or_claw_back_benefit"]) is not bool:
         raise ValueError("recalculate_or_claw_back_benefit must be a boolean")
     if (
@@ -156,6 +160,9 @@ def _calculate(data: dict) -> dict:
         }
         refund = payable - _promotional_total(after_data) if remaining_items else payable
         refund = max(0, refund)
+        if data["refund_policy"].get("cumulative"):
+            refund = min(payable, item_gross, refund)
+            trace.append(f"cumulative refund capped by paid and returned gross: {refund}")
         trace.append(f"refund: promotion recalculated, {refund} cents")
     else:
         refund = item_gross
@@ -205,6 +212,10 @@ def _promotional_total(data: dict) -> int:
 
 
 def simulate_promo_exploit(payload: dict) -> dict:
+    if isinstance(payload, dict) and "state" in payload:
+        from .scenarios import simulate_scenario
+
+        return simulate_scenario(payload)
     return _calculate(_validate(payload))
 
 
@@ -217,6 +228,17 @@ def verify_rule_patch(payload: dict) -> dict:
     )
     before = simulate_promo_exploit(data["attack_before"])
     after = simulate_promo_exploit(data["attack_after"])
+    extended = "state" in data["attack_before"]
+    if extended or "state" in data["attack_after"]:
+        for key in ("attack_before", "attack_after"):
+            if "state" not in data[key]:
+                raise ValueError("inconsistent action")
+        original = data["attack_before"]
+        patched = data["attack_after"]
+        if dict(original, state=dict(original["state"], enforced=True)) != {
+            k: v for k, v in patched.items() if k != "cumulative"
+        }:
+            raise ValueError("patch changed original scenario")
     scenarios = data["normal_user_scenarios"]
     if not isinstance(scenarios, list) or not 1 <= len(scenarios) <= MAX_SCENARIOS:
         raise ValueError("normal_user_scenarios must contain 1 to 100 entries")
@@ -233,8 +255,17 @@ def verify_rule_patch(payload: dict) -> dict:
             and original["refund_cents"] == patched["refund_cents"]
         ):
             preserved += 1
-    remaining = [] if after["merchant_loss_cents"] == 0 else [data["attack_after"]["refund_sku"]]
+    remaining = (
+        []
+        if after["merchant_loss_cents"] == 0
+        else [data["attack_after"].get("refund_sku", data["attack_after"]["exploit_action"])]
+    )
     patch_effective = before["merchant_loss_cents"] > 0 and after["merchant_loss_cents"] == 0
+    if extended:
+        if after["exploit_gain_cents"] and not remaining:
+            remaining = [data["attack_after"]["exploit_action"]]
+        patch_effective = before["exploit_gain_cents"] > 0 and not remaining
+        threshold = max(0.8, threshold)
     ux_score = _round_half_up(preserved * 10000, len(scenarios)) / 10000
     return {
         "patch_effective": patch_effective,

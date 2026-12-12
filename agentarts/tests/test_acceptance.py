@@ -1,10 +1,9 @@
-"""Protect the offline acceptance entry point and the evidence boundary."""
 import ast
+import re
+import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-import re
-import unittest
 from unittest.mock import patch
 
 from agentarts.contracts.validation import loads
@@ -24,27 +23,37 @@ class AcceptanceTests(unittest.TestCase):
         def skipped():
             self.skipTest("synthetic skipped")
 
-        for items, expected in (([good], True), ([], False), ([failed], False),
-                                ([skipped], False), ([good, good], False)):
+        for items, expected in (
+            ([good], True),
+            ([], False),
+            ([failed], False),
+            ([skipped], False),
+            ([good, good], False),
+        ):
             buf = StringIO()
             suite = unittest.TestSuite(unittest.FunctionTestCase(f) for f in items)
             self.assertEqual(checks.run_suite(suite, buf), expected)
 
     def test_entry_fails_closed_at_every_step(self):
         filenames = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
-        # Avoid invoking discovery recursively from its own tests.
-        with patch.object(checks.subprocess, "run") as precheck, \
-                patch.object(checks.unittest.defaultTestLoader, "discover") as discover, \
-                patch.object(checks, "scan") as safety, patch.object(checks, "run_suite") as suite, \
-                redirect_stdout(StringIO()):
+        with (
+            patch.object(checks.subprocess, "run") as precheck,
+            patch.object(checks.unittest.defaultTestLoader, "discover") as discover,
+            patch.object(checks, "scan") as safety,
+            patch.object(checks, "run_suite") as suite,
+            redirect_stdout(StringIO()),
+        ):
             discover.return_value = [type(m, (), {"__module__": m})() for m in filenames]
-            for rc, healthy, issues in [(0, True, []), (1, True, []), (0, False, []),
-                                         (0, True, ["redacted"])]:
+            for rc, healthy, issues in [
+                (0, True, []),
+                (1, True, []),
+                (0, False, []),
+                (0, True, ["redacted"]),
+            ]:
                 precheck.return_value.returncode = rc
                 safety.return_value = issues
                 suite.return_value = healthy
                 self.assertEqual(checks.main(), int(bool(rc or not healthy or issues)))
-            # Even deletion of a whole module from disk and discovery must fail.
             remaining = [m for m in filenames if m != "test_adapter"]
             discover.return_value = [type(m, (), {"__module__": m})() for m in remaining]
             precheck.return_value.returncode = 0
@@ -66,8 +75,11 @@ class AcceptanceTests(unittest.TestCase):
                 if isinstance(node, ast.ImportFrom):
                     modules = [node.module or ""]
                 for name in modules:
-                    self.assertNotIn(name.split(".")[0],
-                                     {"requests", "httpx", "urllib", "http", "socket", "aiohttp"}, path)
+                    self.assertNotIn(
+                        name.split(".")[0],
+                        {"requests", "httpx", "urllib", "http", "socket", "aiohttp"},
+                        path,
+                    )
 
     def test_all_data_is_strict_json(self):
         for path in ROOT.rglob("*.json*"):
@@ -88,18 +100,23 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_recorded_hits_are_real_card_ids(self):
         record = (ROOT / "docs/kb_console_check.md").read_text(encoding="utf-8")
-        query = loads((ROOT / "benchmarks/main_case.json").read_text(encoding="utf-8"))["raw_rule_text"]
+        query = loads((ROOT / "benchmarks/main_case.json").read_text(encoding="utf-8"))[
+            "raw_rule_text"
+        ]
         self.assertIn("> " + query, record)
         for path in (ROOT / "knowledge").glob("*/cards.jsonl"):
             cards = [loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
             kb = cards[0]["kb_type"]
-            row, = [line for line in record.splitlines() if line.startswith("| BreakPoint-" + kb)]
-            self.assertCountEqual(re.findall(r"([ABC]\d\d) [01]\.\d\d", row), [c["id"] for c in cards])
+            (row,) = [line for line in record.splitlines() if line.startswith("| BreakPoint-" + kb)]
+            self.assertCountEqual(
+                re.findall(r"([ABC]\d\d) [01]\.\d\d", row), [c["id"] for c in cards]
+            )
         self.assertIn("工作流中知识检索节点", record)
 
     def test_disconnected_example_reproduces_all_three_responses(self):
         from agentarts.workflow.metrics_validator import validate_report
         from agentarts.workflow.offline_runner import run
+
         data = loads((ROOT / "contracts/examples/positive.json").read_text(encoding="utf-8"))
         out = run(data["workflow_input"], transport=None)
         self.assertEqual(out, data["workflow_output"])
@@ -113,8 +130,15 @@ class AcceptanceTests(unittest.TestCase):
         for n in range(5):
             path = ROOT / "docs" / "reports" / f"gate_{n}.md"
             report = path.read_text(encoding="utf-8")
-            for phrase in (f"阶段 {n} 验证报告", "本阶段新增或修改", "python3 agentarts/precheck/check.py",
-                           "红线自查", "已本地自动化验证", "待控制台实测", "待与清联调"):
+            for phrase in (
+                f"阶段 {n} 验证报告",
+                "本阶段新增或修改",
+                "python3 agentarts/precheck/check.py",
+                "红线自查",
+                "已本地自动化验证",
+                "待控制台实测",
+                "待与清联调",
+            ):
                 self.assertIn(phrase, report)
             if n == 4:
                 self.assertEqual(report.count("| [x] "), 9)

@@ -1,9 +1,19 @@
+import json
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from breakpoint_api.agentarts_client import runtime_status
+from breakpoint_api.benchmark import run_benchmark
+from breakpoint_api.mcp_http import handle_mcp_request, verify_mcp_auth
+from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
+from breakpoint_api.presets import PRESETS
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import estimate_financial_exposure
 
@@ -26,12 +36,37 @@ class RetestRequest(StrictModel):
     verification: dict
 
 
-app = FastAPI(title="BreakPoint API", version="0.1.0")
+app = FastAPI(title="BreakPoint API", version="1.0.0")
+orchestrator = ChaosOrchestrator()
+
+_cors_raw = os.getenv(
+    "BREAKPOINT_CORS_ORIGINS",
+    "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4189,http://localhost:4189",
+)
+_cors_origins = [origin.strip() for origin in _cors_raw.split(",") if origin.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Caller-Scope", "Accept", "Mcp-Session-Id"],
+)
+
+
+def _caller(scope: str | None) -> str:
+    if scope and scope.strip():
+        return scope.strip()[:64]
+    return "default"
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/ping")
+def ping():
+    return {"status": "healthy"}
 
 
 @app.post("/v1/attacks")
@@ -68,6 +103,124 @@ def retest(request: RetestRequest):
         raise HTTPException(
             status_code=422, detail={"code": "INVALID_INPUT", "message": str(error)}
         ) from error
+
+
+@app.get("/api/v1/chaos/presets")
+def chaos_presets():
+    return {"presets": PRESETS}
+
+
+@app.get("/api/v1/chaos/runtime/status")
+def chaos_runtime_status():
+    return {
+        "local_mcp": {"ready": True, "engine": "breakpoint_mcp 0.1.0"},
+        "agentarts": runtime_status(),
+    }
+
+
+@app.get("/api/v1/chaos/benchmark")
+def chaos_benchmark(refresh: bool = False):
+    return run_benchmark(refresh=refresh)
+
+
+@app.post("/api/v1/chaos/attack")
+def chaos_attack(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    try:
+        return orchestrator.run_attack(payload, caller_scope=_caller(x_caller_scope))
+    except OrchestratorError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+
+
+@app.post("/api/v1/chaos/retest")
+def chaos_retest(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    try:
+        return orchestrator.run_retest(payload, caller_scope=_caller(x_caller_scope))
+    except OrchestratorError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+
+
+@app.post("/api/v1/chaos/jobs/attack")
+def chaos_job_attack(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    return orchestrator.submit_job("attack", payload, caller_scope=_caller(x_caller_scope))
+
+
+@app.post("/api/v1/chaos/jobs/retest")
+def chaos_job_retest(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    return orchestrator.submit_job("retest", payload, caller_scope=_caller(x_caller_scope))
+
+
+@app.get("/api/v1/chaos/jobs/{job_id}")
+def chaos_job_status(job_id: str, x_caller_scope: str | None = Header(default=None)):
+    try:
+        return orchestrator.get_job(job_id, caller_scope=_caller(x_caller_scope))
+    except OrchestratorError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+
+
+@app.post("/invocations")
+def invocations(
+    payload: dict,
+    request: Request,
+    x_caller_scope: str | None = Header(default=None),
+):
+    try:
+        output = orchestrator.invoke_runtime(payload, caller_scope=_caller(x_caller_scope))
+    except (OrchestratorError, json.JSONDecodeError) as error:
+        code = error.code if isinstance(error, OrchestratorError) else "INVALID_INPUT"
+        msg = error.message if isinstance(error, OrchestratorError) else "无效 JSON 输入"
+        status_code = error.status_code if isinstance(error, OrchestratorError) else 422
+        raise HTTPException(
+            status_code=status_code, detail={"code": code, "message": msg}
+        ) from error
+
+    accept = request.headers.get("accept", "").lower()
+    if payload.get("stream") is True or "text/event-stream" in accept:
+        event = {
+            "event": "workflow_finished",
+            "data": {
+                "status": {"code": 1, "desc": "succeeded"},
+                "outputs": {"responseContent": json.dumps(output, ensure_ascii=False)},
+            },
+        }
+        stream_body = f"data: {json.dumps(event, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
+        return StreamingResponse(iter([stream_body]), media_type="text/event-stream")
+    return {
+        "outputs": {"responseContent": json.dumps(output, ensure_ascii=False)},
+        "result": output,
+    }
+
+
+@app.post("/mcp")
+def mcp_endpoint(payload: dict, authorization: str | None = Header(default=None)):
+    if not verify_mcp_auth(authorization):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "MCP_AUTH_ERROR", "message": "MCP Bearer 鉴权失败"},
+        )
+    response = handle_mcp_request(payload)
+    if response is None:
+        return Response(status_code=202)
+    return response
+
+
+def mount_frontend_if_configured(target_app: FastAPI) -> None:
+    if os.getenv("BREAKPOINT_SERVE_FRONTEND", "").strip() != "1":
+        return
+    dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if dist.is_dir():
+        target_app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+
+
+mount_frontend_if_configured(app)
 
 
 def run():
