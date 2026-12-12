@@ -1,4 +1,11 @@
-import copy`r`nimport pathlib`r`nimport sys`r`nimport unittest`r`n`r`nsys.path.insert(0, str(pathlib.Path(__file__).absolute().parents[1] / "src"))`r`n`r`nfrom breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
+import copy
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).absolute().parents[1] / "src"))
+
+from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 
 
 class PromoTests(unittest.TestCase):
@@ -159,4 +166,3 @@ class PromoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
