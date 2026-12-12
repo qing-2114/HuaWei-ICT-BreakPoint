@@ -117,7 +117,7 @@ git branch -d feat/promo-refund-check
 git push origin --delete feat/promo-refund-check
 ```
 
-如果仓库启用了“PR 合并后自动删除分支”，先确认远端分支确已消失，再只删除本地分支。清理前确认准确的分支名；使用 `git branch -d`，不要用 `-D` 强制删除。若 PR 未合并或任务仍未完成，保留分支；若任务明确废弃，先确认该分支没有其他协作者依赖，再另行清理。
+如果仓库启用了“PR 合并后自动删除分支”，先确认远端分支确已消失，再只删除本地分支。清理前确认准确的分支名。优先使用 `git branch -d`；由于本项目默认 Squash merge，Git 可能因提交祖先关系不连续而拒绝删除，即使改动已合并。此时先确认对应 PR 状态为 Merged，并核实该分支相对 `origin/main` 没有未合并改动（例如检查 `git diff origin/main...<branch>`），再使用 `git branch -D <branch>` 清理该已合并分支。`-D` 仅限此种已核验的 squash 合并场景，不能用于未合并或仍有工作的分支。若 PR 未合并或任务仍未完成，保留分支；若任务明确废弃，先确认该分支没有其他协作者依赖，再另行清理。
 
 ## 文档与安全
 
