@@ -23,12 +23,8 @@ class EstimateFinancialExposureTests(unittest.TestCase):
         self.assertLessEqual(first["p50_loss_cents"], first["p95_loss_cents"])
         self.assertLessEqual(first["p95_loss_cents"], first["max_loss_cents"])
         self.assertEqual(len(first["hourly_series"]), 24)
-        self.assertEqual(
-            first["hourly_series"][-1]["max_loss_cents"], first["max_loss_cents"]
-        )
-        self.assertEqual(
-            first["estimate_type"], "parameterized_simulation_not_a_prediction"
-        )
+        self.assertEqual(first["hourly_series"][-1]["max_loss_cents"], first["max_loss_cents"])
+        self.assertEqual(first["estimate_type"], "parameterized_simulation_not_a_prediction")
 
     def test_budget_cap_applies_to_all_percentiles_and_hours(self):
         result = estimate_financial_exposure(self.payload)
@@ -53,11 +49,7 @@ class EstimateFinancialExposureTests(unittest.TestCase):
         )
 
     def test_uncapped_payload(self):
-        payload = {
-            key: value
-            for key, value in self.payload.items()
-            if key != "budget_cap_cents"
-        }
+        payload = {key: value for key, value in self.payload.items() if key != "budget_cap_cents"}
         payload["has_budget_cap"] = False
         result = estimate_financial_exposure(payload)
         self.assertIsNone(result["simulation_parameters"]["budget_cap_cents"])
@@ -82,11 +74,7 @@ class EstimateFinancialExposureTests(unittest.TestCase):
         payload = {**self.payload, "has_budget_cap": False}
         with self.assertRaises(ValueError):
             estimate_financial_exposure(payload)
-        payload = {
-            key: value
-            for key, value in self.payload.items()
-            if key != "budget_cap_cents"
-        }
+        payload = {key: value for key, value in self.payload.items() if key != "budget_cap_cents"}
         with self.assertRaises(ValueError):
             estimate_financial_exposure(payload)
 
@@ -145,9 +133,7 @@ class CalculateRiskMetricsTests(unittest.TestCase):
     def test_rejects_invalid_scores_and_unknown_fields(self):
         for value in (-1, 101, True, float("nan")):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                calculate_risk_metrics(
-                    {**self.payload, "financial_exposure_score": value}
-                )
+                calculate_risk_metrics({**self.payload, "financial_exposure_score": value})
         with self.assertRaises(ValueError):
             calculate_risk_metrics({**self.payload, "extra": 1})
 
@@ -158,3 +144,16 @@ class CalculateRiskMetricsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_sampled_exploits_never_exceed_available_orders(self):
+        payload = {
+            "loss_per_order_cents": 1,
+            "expected_orders": 1,
+            "exploit_difficulty": 1,
+            "has_budget_cap": False,
+            "time_horizon_hours": 1,
+            "simulation_runs": 2000,
+            "random_seed": 1,
+        }
+        result = estimate_financial_exposure(payload)
+        self.assertLessEqual(result["max_loss_cents"], 1)

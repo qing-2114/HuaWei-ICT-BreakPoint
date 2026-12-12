@@ -1,0 +1,367 @@
+{
+  "scenario_id": "promo-demo-001",
+  "original_rule_version": "v1",
+  "patched_rule_version": "v2",
+  "verification": {
+    "attack_before": {
+      "currency": "CNY",
+      "items": [
+        {
+          "sku": "main",
+          "unit_price": 30000,
+          "quantity": 1,
+          "cost": 18000
+        },
+        {
+          "sku": "filler",
+          "unit_price": 10000,
+          "quantity": 1,
+          "cost": 5000
+        }
+      ],
+      "promotion_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "threshold": 30000,
+          "discount": 5000
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "rate_bps": 8800
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "amount": 4000,
+          "stackable": true
+        }
+      ],
+      "exploit_action": "partial_refund",
+      "refund_sku": "filler",
+      "refund_policy": {
+        "recalculate_or_claw_back_benefit": false
+      }
+    },
+    "attack_after": {
+      "currency": "CNY",
+      "items": [
+        {
+          "sku": "main",
+          "unit_price": 30000,
+          "quantity": 1,
+          "cost": 18000
+        },
+        {
+          "sku": "filler",
+          "unit_price": 10000,
+          "quantity": 1,
+          "cost": 5000
+        }
+      ],
+      "promotion_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "threshold": 30000,
+          "discount": 5000
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "rate_bps": 8800
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "amount": 4000,
+          "stackable": true
+        }
+      ],
+      "exploit_action": "partial_refund",
+      "refund_sku": "filler",
+      "refund_policy": {
+        "recalculate_or_claw_back_benefit": true
+      }
+    },
+    "normal_user_scenarios": [
+      {
+        "before": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 2000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 2000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "after": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 2000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 2000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        }
+      },
+      {
+        "before": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 12000,
+              "cost": 7000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 3000,
+              "cost": 1000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "after": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 12000,
+              "cost": 7000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 3000,
+              "cost": 1000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        }
+      },
+      {
+        "before": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 8000,
+              "cost": 4000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 2000,
+              "cost": 1000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "after": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 8000,
+              "cost": 4000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 2000,
+              "cost": 1000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        }
+      },
+      {
+        "before": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 15000,
+              "cost": 9000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 3000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "after": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "quantity": 1,
+              "unit_price": 15000,
+              "cost": 9000
+            },
+            {
+              "sku": "filler",
+              "quantity": 1,
+              "unit_price": 5000,
+              "cost": 3000
+            }
+          ],
+          "promotion_rules": [],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        }
+      },
+      {
+        "before": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "after": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        }
+      }
+    ]
+  }
+}

@@ -37,6 +37,7 @@ class PromoTests(unittest.TestCase):
         self.assertEqual(result["refund_cents"], 10000)
         self.assertEqual(result["merchant_net_cents"], 16800)
         self.assertEqual(result["merchant_profit_cents"], -1200)
+        self.assertEqual(result["merchant_loss_cents"], 1200)
         self.assertEqual(result["exploit_gain_cents"], 3300)
 
     def test_deterministic_and_does_not_mutate_payload(self):
@@ -48,17 +49,13 @@ class PromoTests(unittest.TestCase):
     def test_half_up_rounding(self):
         payload = copy.deepcopy(self.payload)
         payload["items"] = [{"sku": "odd", "unit_price": 5, "quantity": 1, "cost": 1}]
-        payload["promotion_rules"] = [
-            {"rule_id": "rate", "type": "member_rate", "rate_bps": 5000}
-        ]
+        payload["promotion_rules"] = [{"rule_id": "rate", "type": "member_rate", "rate_bps": 5000}]
         payload["refund_sku"] = "odd"
         self.assertEqual(simulate_promo_exploit(payload)["final_paid_cents"], 3)
 
     def test_threshold_boundary_coupon_and_empty_discounts(self):
         payload = copy.deepcopy(self.payload)
-        payload["items"] = [
-            {"sku": "main", "unit_price": 29999, "quantity": 1, "cost": 1}
-        ]
+        payload["items"] = [{"sku": "main", "unit_price": 29999, "quantity": 1, "cost": 1}]
         payload["promotion_rules"] = [
             {
                 "rule_id": "threshold",
@@ -83,6 +80,7 @@ class PromoTests(unittest.TestCase):
         payload["refund_policy"]["recalculate_or_claw_back_benefit"] = True
         result = simulate_promo_exploit(payload)
         self.assertEqual(result["refund_cents"], 8800)
+        self.assertEqual(result["merchant_loss_cents"], 0)
         self.assertEqual(result["exploit_gain_cents"], 0)
 
     def test_rejects_invalid_payloads(self):
@@ -110,11 +108,15 @@ class PromoTests(unittest.TestCase):
         before = copy.deepcopy(self.payload)
         after = copy.deepcopy(self.payload)
         after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        normal_before = copy.deepcopy(before)
+        normal_before["promotion_rules"] = []
+        normal_after = copy.deepcopy(normal_before)
+        normal_after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
         result = verify_rule_patch(
             {
                 "attack_before": before,
                 "attack_after": after,
-                "normal_user_scenarios": [{"before": before, "after": after}],
+                "normal_user_scenarios": [{"before": normal_before, "after": normal_after}],
             }
         )
         self.assertTrue(result["patch_effective"])
@@ -123,6 +125,62 @@ class PromoTests(unittest.TestCase):
         self.assertEqual(result["normal_user_scenarios_total"], 1)
         self.assertEqual(result["normal_user_scenarios_preserved"], 1)
         self.assertEqual(result["ux_preservation_score"], 1.0)
+
+    def test_retest_requires_patch_and_ux_threshold(self):
+        before = copy.deepcopy(self.payload)
+        after = copy.deepcopy(self.payload)
+        after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        normal_before = copy.deepcopy(before)
+        normal_before["promotion_rules"] = []
+        normal_after = copy.deepcopy(normal_before)
+        normal_after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        result = verify_rule_patch(
+            {
+                "attack_before": before,
+                "attack_after": after,
+                "normal_user_scenarios": [{"before": normal_before, "after": normal_after}],
+            }
+        )
+        self.assertTrue(result["patch_effective"])
+        self.assertTrue(result["retest_passed"])
+        self.assertEqual(result["ux_threshold"], 0.8)
+
+    def test_rejects_invalid_ux_threshold(self):
+        with self.assertRaises(ValueError):
+            verify_rule_patch(
+                {
+                    "attack_before": self.payload,
+                    "attack_after": self.payload,
+                    "normal_user_scenarios": [{"before": self.payload, "after": self.payload}],
+                    "ux_threshold": 1.1,
+                }
+            )
+
+    def test_patch_without_pre_patch_loss_is_not_marked_effective(self):
+        before = copy.deepcopy(self.payload)
+        before["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        result = verify_rule_patch(
+            {
+                "attack_before": before,
+                "attack_after": before,
+                "normal_user_scenarios": [{"before": before, "after": before}],
+            }
+        )
+        self.assertFalse(result["patch_effective"])
+
+    def test_refund_change_is_counted_as_ux_regression(self):
+        before = copy.deepcopy(self.payload)
+        after = copy.deepcopy(self.payload)
+        after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        result = verify_rule_patch(
+            {
+                "attack_before": self.payload,
+                "attack_after": after,
+                "normal_user_scenarios": [{"before": before, "after": after}],
+            }
+        )
+        self.assertEqual(result["normal_user_scenarios_preserved"], 0)
+        self.assertEqual(result["ux_preservation_score"], 0.0)
 
     def test_patch_with_residual_attack_and_ux_regression(self):
         before = copy.deepcopy(self.payload)

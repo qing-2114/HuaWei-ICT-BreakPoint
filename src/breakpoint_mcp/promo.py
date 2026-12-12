@@ -25,15 +25,8 @@ def _integer(value: Any, name: str, minimum: int = 0, maximum: int = MAX_AMOUNT)
 
 
 def _text(value: Any, name: str, maximum: int = 64) -> str:
-    if (
-        not isinstance(value, str)
-        or not value
-        or len(value) > maximum
-        or value.strip() != value
-    ):
-        raise ValueError(
-            f"{name} must be a non-empty string of at most {maximum} characters"
-        )
+    if not isinstance(value, str) or not value or len(value) > maximum or value.strip() != value:
+        raise ValueError(f"{name} must be a non-empty string of at most {maximum} characters")
     return value
 
 
@@ -58,9 +51,7 @@ def _validate(payload: Any) -> dict:
         raise ValueError("items must contain 1 to 100 entries")
     skus = set()
     for index, item in enumerate(items):
-        item = _object(
-            item, {"sku", "unit_price", "quantity", "cost"}, set(), f"items[{index}]"
-        )
+        item = _object(item, {"sku", "unit_price", "quantity", "cost"}, set(), f"items[{index}]")
         sku = _text(item["sku"], f"items[{index}].sku")
         if sku in skus:
             raise ValueError("item sku values must be unique")
@@ -91,9 +82,7 @@ def _validate(payload: Any) -> dict:
             raise ValueError("rule_id values must be unique")
         rule_ids.add(rule_id)
         if stages[kind] < previous_stage:
-            raise ValueError(
-                "promotion rules must follow threshold_off, member_rate, coupon order"
-            )
+            raise ValueError("promotion rules must follow threshold_off, member_rate, coupon order")
         previous_stage = stages[kind]
         if kind == "threshold_off":
             _integer(rule["threshold"], f"{rule_id}.threshold", 1)
@@ -158,25 +147,19 @@ def _calculate(data: dict) -> dict:
     item_gross = item["unit_price"] * item["quantity"]
     item_cost = item["cost"] * item["quantity"]
     if data["refund_policy"]["recalculate_or_claw_back_benefit"]:
-        remaining_items = [
-            entry.copy() for entry in data["items"] if entry["sku"] != item["sku"]
-        ]
+        remaining_items = [entry.copy() for entry in data["items"] if entry["sku"] != item["sku"]]
         after_data = {
             **data,
             "items": remaining_items,
             "exploit_action": "partial_refund",
             "refund_sku": remaining_items[0]["sku"] if remaining_items else item["sku"],
         }
-        refund = (
-            payable - _promotional_total(after_data) if remaining_items else payable
-        )
+        refund = payable - _promotional_total(after_data) if remaining_items else payable
         refund = max(0, refund)
         trace.append(f"refund: promotion recalculated, {refund} cents")
     else:
         refund = item_gross
-        trace.append(
-            f"refund: gross item price without benefit clawback, {refund} cents"
-        )
+        trace.append(f"refund: gross item price without benefit clawback, {refund} cents")
     allocation = _round_half_up(payable * item_gross, gross)
     merchant_net = payable - refund
     merchant_profit = merchant_net - (cost - item_cost)
@@ -191,6 +174,7 @@ def _calculate(data: dict) -> dict:
         "refund_cents": refund,
         "merchant_net_cents": merchant_net,
         "merchant_profit_cents": merchant_profit,
+        "merchant_loss_cents": max(0, -merchant_profit),
         "exploit_gain_cents": gain,
         "calculation_trace": trace,
         "assumptions": [
@@ -214,9 +198,7 @@ def _promotional_total(data: dict) -> int:
         elif rule["type"] == "member_rate":
             payable = _round_half_up(payable * rule["rate_bps"], 10000)
             prior_promotion_applied = True
-        elif rule["type"] == "coupon" and (
-            rule["stackable"] or not prior_promotion_applied
-        ):
+        elif rule["type"] == "coupon" and (rule["stackable"] or not prior_promotion_applied):
             payable -= min(payable, rule["amount"])
             prior_promotion_applied = True
     return payable
@@ -230,7 +212,7 @@ def verify_rule_patch(payload: dict) -> dict:
     data = _object(
         payload,
         {"attack_before", "attack_after", "normal_user_scenarios"},
-        set(),
+        {"ux_threshold"},
         "payload",
     )
     before = simulate_promo_exploit(data["attack_before"])
@@ -238,29 +220,34 @@ def verify_rule_patch(payload: dict) -> dict:
     scenarios = data["normal_user_scenarios"]
     if not isinstance(scenarios, list) or not 1 <= len(scenarios) <= MAX_SCENARIOS:
         raise ValueError("normal_user_scenarios must contain 1 to 100 entries")
+    threshold = data.get("ux_threshold", 0.8)
+    if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+        raise ValueError("ux_threshold must be a number from 0 to 1")
     preserved = 0
     for index, scenario in enumerate(scenarios):
-        scenario = _object(
-            scenario, {"before", "after"}, set(), f"normal_user_scenarios[{index}]"
-        )
+        scenario = _object(scenario, {"before", "after"}, set(), f"normal_user_scenarios[{index}]")
         original = simulate_promo_exploit(scenario["before"])
         patched = simulate_promo_exploit(scenario["after"])
-        if original["final_paid_cents"] == patched["final_paid_cents"]:
+        if (
+            original["final_paid_cents"] == patched["final_paid_cents"]
+            and original["refund_cents"] == patched["refund_cents"]
+        ):
             preserved += 1
-    remaining = (
-        [] if after["exploit_gain_cents"] == 0 else [data["attack_after"]["refund_sku"]]
-    )
+    remaining = [] if after["merchant_loss_cents"] == 0 else [data["attack_after"]["refund_sku"]]
+    patch_effective = before["merchant_loss_cents"] > 0 and after["merchant_loss_cents"] == 0
+    ux_score = _round_half_up(preserved * 10000, len(scenarios)) / 10000
     return {
-        "patch_effective": after["exploit_gain_cents"] == 0,
-        "post_patch_loss_cents": after["exploit_gain_cents"],
+        "patch_effective": patch_effective,
+        "retest_passed": patch_effective and ux_score >= threshold,
+        "ux_threshold": threshold,
+        "post_patch_loss_cents": after["merchant_loss_cents"],
         "remaining_attack_paths": remaining,
         "normal_user_scenarios_total": len(scenarios),
         "normal_user_scenarios_preserved": preserved,
-        "ux_preservation_score": _round_half_up(preserved * 10000, len(scenarios))
-        / 10000,
+        "ux_preservation_score": ux_score,
         "calculation_trace": [
             f"pre_patch_exploit_gain={before['exploit_gain_cents']} cents",
-            f"post_patch_exploit_gain={after['exploit_gain_cents']} cents",
+            f"post_patch_merchant_loss={after['merchant_loss_cents']} cents",
             f"normal_user_scenarios_preserved={preserved}/{len(scenarios)}",
         ],
     }

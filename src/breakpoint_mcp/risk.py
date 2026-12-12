@@ -56,12 +56,8 @@ def _percentile(values, percentile):
 def estimate_financial_exposure(payload: dict) -> dict:
     required = _EXPOSURE_FIELDS - {"budget_cap_cents"}
     _fields(payload, _EXPOSURE_FIELDS, required)
-    loss = _integer(
-        payload["loss_per_order_cents"], "loss_per_order_cents", 0, _MAX_CENTS
-    )
-    orders = _integer(
-        payload["expected_orders"], "expected_orders", 1, _MAX_EXPECTED_ORDERS
-    )
+    loss = _integer(payload["loss_per_order_cents"], "loss_per_order_cents", 0, _MAX_CENTS)
+    orders = _integer(payload["expected_orders"], "expected_orders", 1, _MAX_EXPECTED_ORDERS)
     difficulty = _integer(payload["exploit_difficulty"], "exploit_difficulty", 1, 5)
     hours = _integer(payload["time_horizon_hours"], "time_horizon_hours", 1, _MAX_HOURS)
     runs = _integer(payload["simulation_runs"], "simulation_runs", 1, _MAX_RUNS)
@@ -80,9 +76,7 @@ def estimate_financial_exposure(payload: dict) -> dict:
     if not capped and loss * orders > _MAX_CENTS:
         raise ValueError("uncapped maximum exposure exceeds 1000000000000000 cents")
     if runs * hours > _MAX_HOURLY_SAMPLES:
-        raise ValueError(
-            "simulation_runs multiplied by time_horizon_hours exceeds 5000000"
-        )
+        raise ValueError("simulation_runs multiplied by time_horizon_hours exceeds 5000000")
 
     rng = random.Random(seed)
     base, remainder = divmod(orders, hours)
@@ -96,11 +90,11 @@ def estimate_financial_exposure(payload: dict) -> dict:
         mean = order_count * success_rate
         deviation = math.sqrt(order_count * success_rate * (1 - success_rate))
         for run in range(runs):
-            exploited = max(0, round(rng.gauss(mean, deviation))) if order_count else 0
-            next_total = cumulative_runs[run] + exploited * loss
-            cumulative_runs[run] = (
-                min(next_total, cap) if cap is not None else next_total
+            exploited = (
+                min(order_count, max(0, round(rng.gauss(mean, deviation)))) if order_count else 0
             )
+            next_total = cumulative_runs[run] + exploited * loss
+            cumulative_runs[run] = min(next_total, cap) if cap is not None else next_total
         cumulative_losses = cumulative_runs.copy()
         hourly_series.append(
             {
@@ -155,9 +149,7 @@ def calculate_risk_metrics(payload: dict) -> dict:
     before = payload.get("loss_before_cents")
     after = payload.get("loss_after_cents")
     if (before is None) != (after is None):
-        raise ValueError(
-            "loss_before_cents and loss_after_cents must be supplied together"
-        )
+        raise ValueError("loss_before_cents and loss_after_cents must be supplied together")
     if before is None:
         reduction = "N/A"
     else:
@@ -165,11 +157,7 @@ def calculate_risk_metrics(payload: dict) -> dict:
         after = _integer(after, "loss_after_cents", 0, _MAX_CENTS)
         reduction = "N/A" if before == 0 else (before - after) / before
 
-    brs = (
-        sum(components[key] * weight for key, weight in _WEIGHTS.items())
-        if scoreable
-        else "N/A"
-    )
+    brs = sum(components[key] * weight for key, weight in _WEIGHTS.items()) if scoreable else "N/A"
     return {
         "brs_score": round(brs, 2) if scoreable else "N/A",
         "brs_components": components,
