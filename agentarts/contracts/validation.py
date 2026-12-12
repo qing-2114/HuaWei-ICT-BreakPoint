@@ -281,6 +281,13 @@ def validate(name, value):
                 body = value["verification"]
                 _require(body["normal_user_scenarios"] == pairs(approved_scenarios()) and
                          body.get("ux_threshold", 0.8) == 0.8, "$.verification", "unapproved UX baseline")
+            before, after = body["attack_before"], body["attack_after"]
+            _require(all(before[key] == after[key] for key in before if key != "refund_policy"),
+                     "$.attack_after", "patch may only change the refund policy")
+            if name == "retest_case":
+                switch = "recalculate_or_claw_back_benefit"
+                _require(not before["refund_policy"][switch] and after["refund_policy"][switch],
+                         "$.verification.attack_after", "native retest requires a recalculation patch")
             for phase in ("attack_before", "attack_after"):
                 _checked_order(body[phase])
             for row in body["normal_user_scenarios"]:

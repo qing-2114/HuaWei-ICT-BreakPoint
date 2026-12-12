@@ -87,8 +87,8 @@ class RoleInstructions(unittest.TestCase):
         expected = {
             "blue": "0125ef37ab55109bba759f87c91a43bcd8fd361499cdfcee4c491af3a39ffe5a",
             "judge": "cc181399cb07c6b645f3688cbd677c3a8c170de1e31ab9e9cd1ce82936afa756",
-            "parser": "d4179b5df48660c86ba0b7042dbe9391227aeadf63cd9d470a15e8d142591687",
-            "red": "177358c94b10f6e77e9521e8bf6627abb566e0bf8f4cb73b018044ac070d267e",
+            "parser": "e7ca19df43cf3a0cdc5aeff75c7675fb06d50330f4aba56e6019d800346785fd",
+            "red": "1e68de2627b7e5bbf5f8fd7100feaac5ba0b5a99bbabb142fbf856164021c4ad",
             "retest": "9abacf26c403cff193f05a2aa123a5c2b00f2b30d1969f2ef89a7cfab73d83a3",
         }
         self.assertEqual(set(expected), set(ROLES))

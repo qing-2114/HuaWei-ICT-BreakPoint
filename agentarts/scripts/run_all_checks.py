@@ -14,6 +14,15 @@ if __name__ == "__main__":
 from agentarts.scripts.safety_scan import scan
 
 
+# A deleted test file disappears from both the directory listing and discovery.
+# Keep the reviewed module set independent of both, while permitting new modules.
+REQUIRED_MODULES = {"test_" + name for name in (
+    "acceptance", "adapter", "audit", "baseline", "blueprint", "capability", "contracts",
+    "engine", "failures", "frontend", "handoff", "knowledge", "metrics", "parser", "prompts",
+    "regression", "roles", "runner", "safety_scan", "stubs", "validation",
+)}
+
+
 def methods(suite):
     for item in suite:
         if isinstance(item, unittest.TestSuite):
@@ -48,6 +57,9 @@ def main():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern="test_*.py")
     available = {p.stem for p in (ROOT / "tests").glob("test_*.py")}
     discovered = {test.__class__.__module__ for test in methods(suite)}
+    missing = REQUIRED_MODULES - available
+    if missing:
+        print("缺失必需测试模块", sorted(missing))
     if available != discovered:
         print("测试文件与已加载模块不一致", sorted(available ^ discovered))
     passed = run_suite(suite, sys.stdout)
@@ -56,7 +68,7 @@ def main():
     for item in findings:
         print(item)
     print("扫描命中", len(findings))
-    ok = baseline.returncode == 0 and passed and available == discovered and not findings
+    ok = baseline.returncode == 0 and passed and not missing and available == discovered and not findings
     print("本地验收通过" if ok else "本地验收未通过")
     return 0 if ok else 1
 

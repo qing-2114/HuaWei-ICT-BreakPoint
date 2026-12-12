@@ -3,7 +3,10 @@ from copy import deepcopy
 from pathlib import Path
 import re
 
-from agentarts.agents.parser.guard import parse_fixture, refund_recalculation, validate_parse
+from agentarts.agents.parser.guard import (
+    USER_LIMIT, exclusive_offers, parse_fixture, permits_refund, refund_recalculation,
+    uncapped_budget, validate_parse,
+)
 from agentarts.contracts.validation import loads, validate
 from agentarts.workflow.adapter import EST, SIM
 from agentarts.workflow.metrics_validator import brs, reduction
@@ -32,12 +35,12 @@ def _offers(rules, case):
             for offer in case["calculation"]["promotion_rules"] if offer["type"] in selected]
 
 
-def _scale(request, case):
+def _scale(request, case, rules):
     params = request["business_params"]
     scale = dict(case["exposure"], expected_orders=params["expected_orders"],
                  random_seed=request["random_seed"], loss_source="exploit_gain_cents")
     del scale["loss_per_order_cents"]
-    if re.search(r"预算.{0,8}(?:无上限|不限)", request["raw_rule_text"]):
+    if uncapped_budget(rules):
         scale["has_budget_cap"] = False
         del scale["budget_cap_cents"]
     else:
@@ -87,28 +90,36 @@ def plans_for(payload):
         plans.append(dict(plan_id=label, strategy=strategy, rule_id=rid,
                           rule_ids=[r["rule_id"] for r in rules if r["rule_id"] in ids | {rid}],
                           preconditions=conditions, steps=steps, status="unverified",
-                          missing_evidence_code=code, **{SIM: sim, EST: _scale(request, case)}))
+                          missing_evidence_code=code, **{SIM: sim, EST: _scale(request, case, rules)}))
 
-    limit = next((r for r in rules if re.search(r"限用|限购|每人|单用户|每用户|每位会员|同一用户", r["text"])), None)
+    limit = next((r for r in rules if USER_LIMIT.search(r["text"])), None)
     budget = next((r for r in rules if r["type"] == "budget"), None)
+    usage = next((r for r in rules if "预算" in r["text"] and re.search(
+        r"耗尽|用完|已用|已使用|已消耗|已花|已支出|剩余|仅剩|还剩|余额|已占用|预占|占额|冻结", r["text"])), None)
     refund_clauses = [r for r in rules if r["type"] == "refund"]
-    unsupported_order = len(offers) > 1 and re.search(
-        r"先折后减|先券后|先会员.{0,4}(?:后|再)满减|不可叠加|不可与|不得叠加|互斥", raw)
+    # Reject nonstandard order clauses unless their order is explicitly supported.
+    order_clauses = [r["text"].rstrip("。") for r in rules if re.search("先.+(?:后|再)", r["text"])]
+    standard_order = r"(?:均可叠加[，,])?先满减(?:后|再)(?:会员)?(?:折扣|折)(?:再(?:用)?(?:直播)?券)?"
+    unsupported_order = len(offers) > 1 and (exclusive_offers(raw) or "不可与" in raw
+                           or any(not re.fullmatch(standard_order, s) for s in order_clauses))
     if limit:
         add("user_limit", "limit", limit["rule_id"], "仅核验原文限次，缺少单用户历史使用状态",
             ["对照首次使用与同一用户再次申请", "核对历史已用次数与活动限额"], "USER_HISTORY")
-    if budget and re.search(r"耗尽|已用|已消耗|剩余|占额", budget["text"]):
-        add("budget_usage", "budget", budget["rule_id"], "缺少活动预算实时消耗记录",
+    if usage:
+        add("budget_usage", "budget", usage["rule_id"], "缺少活动预算实时消耗记录",
             ["对照占用前后可用额度", "核对预算耗尽后的优惠申请"], "BUDGET_USAGE")
     if refund_clauses:
         text = "；".join(r["text"] for r in refund_clauses)
         refund = next((r for r in refund_clauses if re.search("部分退[货款回]", r["text"])), None)
         recalc = refund_recalculation(text)
         code = "READY"
-        if not refund or re.search(r"(?:不支持|不接受|不可|禁止|不允许)(?:部分)?退[货款回]", text):
+        if not refund or not permits_refund(refund_clauses):
             code = "UNSUPPORTED_ACTION"
         elif unsupported_order:
             code = "UNSUPPORTED_ORDER"
+        elif any(r["type"] == "other" for r in rules):
+            # Do not turn unknown limitations into an executable refund path.
+            code = "UNSUPPORTED_ACTION"
         premise = "仅核验原文已声明的退货重算" if recalc else "仅核验原文明示的不重算退款"
         if recalc is None:
             premise = "原文未明确重算规则，按不扣回优惠的演示假设测试"

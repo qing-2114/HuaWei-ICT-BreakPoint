@@ -270,3 +270,71 @@ class AuditTests(unittest.TestCase):
         response["rounds"][0]["patch_applied"] = False
         with self.assertRaises(ValueError):
             validate_retest_response(response)
+
+    def test_refund_needs_permission_and_supported_stacking(self):
+        for clause, reason in (
+            ("不得部分退货", "UNSUPPORTED_ACTION"),
+            ("是否支持部分退货尚未确定", "UNSUPPORTED_ACTION"),
+            ("部分退货一律不受理", "UNSUPPORTED_ACTION"),
+            ("支持部分退货尚未确定", "UNSUPPORTED_ACTION"),
+            ("支持部分退货；不退不换", "UNSUPPORTED_ACTION"),
+            ("支持部分退货；限特定地区参与", "UNSUPPORTED_ACTION"),
+            ("支持部分退货；优惠不叠加", "UNSUPPORTED_ORDER"),
+            ("支持部分退货；先用直播券再满减", "UNSUPPORTED_ORDER"),
+            ("支持部分退货；本活动不允许退货", "UNSUPPORTED_ACTION"),
+            ("支持部分退货；所有优惠不能叠加", "UNSUPPORTED_ORDER"),
+            ("支持部分退货；优惠不可以同时使用", "UNSUPPORTED_ORDER"),
+            ("支持部分退货；仅可任选一种优惠", "UNSUPPORTED_ORDER"),
+        ):
+            req = main_input()
+            req["request"]["raw_rule_text"] = "满300减50；会员88折；直播券；" + clause
+            with self.subTest(clause=clause):
+                report = run(req)
+                self.assertEqual((report["status"], report["retest_status"]), ("needs_review", "not_run"))
+                self.assertEqual(report["candidates"][0]["missing_evidence_code"], reason)
+                self.assertFalse(report["simulations"] or report["vulnerabilities"] or report["blue_patches"])
+
+        req = main_input()
+        req["request"]["raw_rule_text"] += "；不得扣回优惠"
+        self.assertEqual(run(req)["status"], "completed")
+
+    def test_historical_state_cannot_be_silently_dropped(self):
+        for clause, code in (("每个用户仅限1次", "USER_HISTORY"), ("每位用户限领一次", "USER_HISTORY"),
+                             ("同一账号仅限一次", "USER_HISTORY"), ("预算已使用100元", "BUDGET_USAGE"),
+                             ("预算仅剩1元", "BUDGET_USAGE"), ("活动预算500元；预算已占用120元", "BUDGET_USAGE")):
+            req = main_input()
+            req["request"]["raw_rule_text"] += "；" + clause
+            with self.subTest(clause=clause):
+                report = run(req)
+                self.assertEqual((report["status"], report["retest_status"]), ("needs_review", "not_run"))
+                self.assertEqual(report["candidates"][0]["missing_evidence_code"], code)
+                self.assertIsNone(report["candidates"][0][SIM])
+                self.assertFalse(report["rounds"])
+
+    def test_ambiguous_budget_never_turns_off_a_cap(self):
+        for clause in ("预算并非无上限", "预算是否无上限尚不明确", "预算不限吗？", "预算无上限；预算上限为1元"):
+            req = main_input()
+            req["request"]["business_params"]["budget_cap_cents"] = 100
+            req["request"]["raw_rule_text"] += "；" + clause
+            with self.subTest(clause=clause):
+                report = run(req)
+                scale = report["attack_plans"][0][EST]
+                self.assertIs(scale["has_budget_cap"], True)
+                self.assertEqual(scale["budget_cap_cents"], 100)
+                self.assertLessEqual(report["max_loss_before_cents"], 100)
+
+    def test_native_retest_cannot_remove_promotions_or_skip_the_patch(self):
+        from agentarts.workflow.offline_runner import run_retest_case
+        directory = Path(__file__).resolve().parents[2] / "examples"
+        case = json.loads((directory / "retest_case.json").read_text())
+        normal = json.loads((directory / "normal_user_baseline.json").read_text())
+        before = case["verification"]["attack_before"]
+        for policy in (True, False):
+            for rules in ([], before["promotion_rules"][:-1], before["promotion_rules"]):
+                if policy and rules == before["promotion_rules"]:
+                    continue
+                after = dict(before, promotion_rules=rules, refund_policy={
+                    "recalculate_or_claw_back_benefit": policy})
+                bad = dict(case, verification=dict(case["verification"], attack_after=after))
+                with self.subTest(policy=policy, rules=len(rules)), self.assertRaises(ValueError):
+                    run_retest_case(bad, normal)

@@ -19,25 +19,25 @@ PYTHONPATH=src python3 -B -m unittest -q agentarts.tests.test_acceptance agentar
 
 ### 全量验收
 
-`PYTHONPATH=src python3 agentarts/scripts/run_all_checks.py` 退出 0。预检 3/3。21 个测试模块共 229 项，失败 0、错误 0、跳过 0、预期失败 0、意外成功 0。扫描命中 0。以 unittest 测试方法计数，子用例不重复累加。
+`PYTHONPATH=src python3 agentarts/scripts/run_all_checks.py` 退出 0。预检 3/3。21 个测试模块共 233 项，失败 0、错误 0、跳过 0、预期失败 0、意外成功 0。扫描命中 0。以 unittest 测试方法计数，子用例不重复累加。
 
 | 分组 | 模块及测试数 | 通过 |
 | --- | --- | ---: |
 | [阶段 0](gate_0.md) | baseline 3、capability 3、contracts 6、validation 8 | 20 |
 | [阶段 1](gate_1.md) | knowledge 11、parser 8、prompts 11、roles 19 | 49 |
 | [阶段 2](gate_2.md) | adapter 9、blueprint 8、engine 12、metrics 13、runner 11 | 53 |
-| [阶段 3](gate_3.md) | audit 13、failures 24、regression 27、stubs 9 | 73 |
+| [阶段 3](gate_3.md) | audit 17、failures 24、regression 27、stubs 9 | 77 |
 | 阶段 4 | acceptance 9、frontend 8、handoff 5、safety_scan 12 | 34 |
 
 ### 补充验证
 
-- `PYTHONPATH=src /opt/homebrew/bin/python3.12 agentarts/scripts/run_all_checks.py` 在 Python 3.12.16 下同样退出 0，229 项通过，扫描命中 0。两个版本执行同一测试集。
+- `PYTHONPATH=src /opt/homebrew/bin/python3.12 agentarts/scripts/run_all_checks.py` 在 Python 3.12.16 下同样退出 0，233 项通过，扫描命中 0。两个版本执行同一测试集。
 - 对 25 组回归逐一从原始请求校验内部 attack、retest 关联快照和两种浏览器投影。3 组完成、14 组需复核、8 组按预期拒绝。
 
 - `PYTHONPATH=src python3 agentarts/workflow/offline_runner.py` 与 `python3 agentarts/workflow/offline_runner.py --retest-case examples/retest_case.json` 均退出 0。已本地真实 MCP 引擎验证。主案例及正式样本结果见[阶段 2](gate_2.md)。
 - `python3 agentarts/workflow/offline_runner.py --disconnected` 预期退出 1，`needs_review / MCP_NOT_CONNECTED`。已本地离线替身验证。
 - `node agentarts/scripts/check_frontend.mjs` 退出 0。调用顺的实际请求代码，内存替换 fetch。两个成功、两个复核，超时按预期抛错，共 5/5。尚未接通网络路由或验收界面。
-- `PYTHONPATH=src /opt/homebrew/bin/python3.12 -B -m unittest tests.test_promo tests.test_risk` 退出 0，清的原测试 29/29。该解释器缺少 pytest、FastAPI、httpx、mcp 及 dotenv，未执行 `tests/test_api.py` 或启动独立 MCP 服务。此项未计入 229。
+- `PYTHONPATH=src /opt/homebrew/bin/python3.12 -B -m unittest tests.test_promo tests.test_risk` 退出 0，清的原测试 29/29。该解释器缺少 pytest、FastAPI、httpx、mcp 及 dotenv，未执行 `tests/test_api.py` 或启动独立 MCP 服务。此项未计入 233。
 - 独立审核 §4.4 七组原命令实测详见[阶段 3](gate_3.md)。
 
 ## 红线自查与后续

@@ -44,6 +44,14 @@ class AcceptanceTests(unittest.TestCase):
                 safety.return_value = issues
                 suite.return_value = healthy
                 self.assertEqual(checks.main(), int(bool(rc or not healthy or issues)))
+            # Even deletion of a whole module from disk and discovery must fail.
+            remaining = [m for m in filenames if m != "test_adapter"]
+            discover.return_value = [type(m, (), {"__module__": m})() for m in remaining]
+            precheck.return_value.returncode = 0
+            suite.return_value = True
+            safety.return_value = []
+            with patch.object(Path, "glob", return_value=[Path(m + ".py") for m in remaining]):
+                self.assertEqual(checks.main(), 1)
             discover.return_value = []
             safety.return_value = []
             self.assertEqual(checks.main(), 1)

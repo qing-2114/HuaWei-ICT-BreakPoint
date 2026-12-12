@@ -22,11 +22,11 @@ PYTHONPATH=src python3 -B -m unittest -v agentarts.tests.test_regression
 
 ## 主案例 T0.1
 
-原文保留 R1 满减、R2 会员折扣、R3 直播券和 R4 部分退货。原文未完整规定组合许可、执行顺序、优惠扣回、单用户限制或活动预算，Parser 保留五个缺失项。主案例只验证一条目标为 R4 的 `refund` 路径。以下假设仅用于该模拟。
+原文保留 R1 满减、R2 会员折扣、R3 直播券和 R4 部分退货。原文未完整规定组合许可、执行顺序、优惠扣回、单用户限制或活动预算，Parser 保留五个缺失项。只有明确许可部分退货且不存在禁退或未知限制时才执行退款路径。许可明确而重算政策缺失时保留缺项，并展示演示假设。主案例只验证一条目标为 R4 的 `refund` 路径。以下假设仅用于该模拟。
 
 - 业务输入 `average_order_value_cents=30000` 作为主商品单价，`cost_ratio_bps=6000` 对应成本 18000 分。另加一件 10000 分、成本 5000 分的凑单商品 `filler`。原价合计 40000 分。
 - 按原价满 30000 分减 5000 分，再按 8800 基点计算会员价，最后叠加假设面额为 4000 分的直播券。补丁前退回 `filler` 按原价退款，补丁后按保留商品重新计价。
-- 模拟固定 `expected_orders=10000`、`exploit_difficulty=3`、`time_horizon_hours=24`、`simulation_runs=5000`、`random_seed=20261212` 和 `budget_cap_cents=50000000`。预算上限是模拟参数，原文中的 `budget_cap` 依然缺失。关闭上限时，工具请求省略 `budget_cap_cents`。
+- 模拟固定 `expected_orders=10000`、`exploit_difficulty=3`、`time_horizon_hours=24`、`simulation_runs=5000`、`random_seed=20261212` 和 `budget_cap_cents=50000000`。预算上限是模拟参数，原文中的 `budget_cap` 依然缺失。仅当各预算条款均明确且独立声明无上限时关闭上限。否定、疑问和冲突表述沿用业务输入上限。关闭上限时，工具请求省略 `budget_cap_cents`。
 
 | 本地引擎 0.1.0 的结果，金额均为分 | 原版 v1 | 补丁 v2 |
 | --- | ---: | ---: |

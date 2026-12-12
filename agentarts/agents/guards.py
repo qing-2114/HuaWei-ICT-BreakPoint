@@ -2,7 +2,7 @@
 from decimal import Decimal
 import re
 
-from agentarts.agents.parser.guard import validate_parse
+from agentarts.agents.parser.guard import uncapped_budget, validate_parse
 from agentarts.agents.policy import plans_for, render_patch
 from agentarts.contracts.validation import validate
 from agentarts.knowledge.search import normalize_cards
@@ -99,6 +99,12 @@ def check_plans(payload, plans):
         for key in ("rule_ids", "rule_id", "strategy", "steps", "preconditions", "missing_evidence_code"):
             require(plan[key] == spec[key], "策略、计划引用或前提偏离规则")
         scale = plan[EST]
+        if scale["has_budget_cap"]:
+            require(scale.get("budget_cap_cents") == request["business_params"]["budget_cap_cents"],
+                    "启用预算时须保留原始上限")
+        else:
+            require("budget_cap_cents" not in scale and uncapped_budget(payload["parser"]["parsed_rules"]),
+                    "关闭预算需要明确且一致的无上限条款")
         require(scale["random_seed"] == request["random_seed"]
                 and scale["expected_orders"] == request["business_params"]["expected_orders"]
                 and scale["exploit_difficulty"] == 3 and scale["simulation_runs"] == 5000

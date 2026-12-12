@@ -29,10 +29,12 @@
 | P1-09 | 回归预期与替身分离。以固定金额、原生样例、独立角色判据和定向变异复验。 | [tests/test_regression.py](../../tests/test_regression.py) · [tests/test_stubs.py](../../tests/test_stubs.py) · [tests/test_engine.py](../../tests/test_engine.py) | [test_official_payloads_and_fixed_results](../../tests/test_engine.py#L24) · [test_real_end_to_end_matches_public_case](../../tests/test_audit.py#L30) | 本地通过 |
 | P1-10 | 扫描云凭证标识和越界实测声明，中文否定只作用于当前声明。 | [scripts/safety_scan.py](../../scripts/safety_scan.py) | [test_sdk_fields_and_runtime_redaction](../../tests/test_safety_scan.py#L49) · [test_cloud_claim_negation_is_local_to_one_claim](../../tests/test_safety_scan.py#L89) | 本地通过 |
 | P2-01 | 本轮未改共享 Hook 内容或权限。索引模式 100644，工作区权限 644。 | [docs/reports/gate_0.md](../../docs/reports/gate_0.md) | `git ls-files -s .githooks/commit-msg`、`git diff --stat` 与权限核对 | 无改动 |
-| P2-02 | 明确独立角色样例、断连契约和完整可执行样例的不同入口。 | [contracts/README.md](../../contracts/README.md) · [benchmarks/README.md](../../benchmarks/README.md) | [test_examples_and_replay](../../tests/test_roles.py#L21) · [test_disconnected_example_reproduces_all_three_responses](../../tests/test_acceptance.py#L92) · [test_real_end_to_end_matches_public_case](../../tests/test_audit.py#L30) | 本地通过 |
+| P2-02 | 明确独立角色样例、断连契约和完整可执行样例的不同入口。 | [contracts/README.md](../../contracts/README.md) · [benchmarks/README.md](../../benchmarks/README.md) | [test_examples_and_replay](../../tests/test_roles.py#L21) · [test_disconnected_example_reproduces_all_three_responses](../../tests/test_acceptance.py#L100) · [test_real_end_to_end_matches_public_case](../../tests/test_audit.py#L30) | 本地通过 |
 | P2-03 | 超出 JavaScript 安全整数的有符号收敛基点按十进制字符串传输。 | [workflow/api.py](../../workflow/api.py) · [docs/sync_requests.md](../../docs/sync_requests.md) | [test_lossless_javascript_basis_points](../../tests/test_frontend.py#L187) | 本地通过 |
 | M1 | 独立破坏映射、种子、通过条件、异常回退及五份提示词。各变异均能触发对应断言。 | [tests/test_blueprint.py](../../tests/test_blueprint.py) · [tests/test_prompts.py](../../tests/test_prompts.py) | [test_m1_each_broken_binding_or_constant_success_fails](../../tests/test_blueprint.py#L214) · [test_m1_override_of_any_role_fails](../../tests/test_prompts.py#L115) | 变异被检出 |
 | M2 | 移除非退货零退款条件后，以 99 分退款和同步调整的净额验证退化会被捕获。 | [workflow/adapter.py](../../workflow/adapter.py) · [tests/test_adapter.py](../../tests/test_adapter.py) | [test_non_refund_never_pays_even_when_net_is_consistent](../../tests/test_adapter.py#L153) · [test_m2_removing_refund_guard_breaks_business_invariant](../../tests/test_adapter.py#L171) | 变异被检出 |
+
+PR 复审补充的四组[业务限制和原生补丁边界测试](../../tests/test_audit.py)见[阶段 3](gate_3.md)。
 
 M1 另按审核中的组合方式在内存同时篡改两个分区、VERIFY 种子、通过条件和五份提示词。运行蓝图与提示词的 19 个方法，必填绑定、语义绑定、指令完整性三处断言失败，错误 0。M2 用 AST 在内存移除指定条件，再运行原业务断言，出现一次预期的断言失败。磁盘实现未被变异。
 
@@ -42,7 +44,7 @@ M1 另按审核中的组合方式在内存同时篡改两个分区、VERIFY 种�
 
 ## 4. 验证记录
 
-[阶段 3](gate_3.md)含七组原始反例的实际输出和退出码。[阶段 4](gate_4.md)记录 229 项全量门禁、清的 29 项独立计算测试、5 套浏览器请求回放和未运行的 API 测试。提交前复验时，Git 状态只有未跟踪的 agentarts 目录及原审核文件，工作区和暂存区的已跟踪差异均为空。
+[阶段 3](gate_3.md)含七组原始反例的实际输出和退出码。[阶段 4](gate_4.md)记录 233 项全量门禁、清的 29 项独立计算测试、5 套浏览器请求回放和未运行的 API 测试。提交前复验时，Git 状态只有未跟踪的 agentarts 目录及原审核文件，工作区和暂存区的已跟踪差异均为空。
 
 ## 5. 云端人工核验
 
