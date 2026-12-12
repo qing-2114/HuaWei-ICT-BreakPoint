@@ -3,13 +3,13 @@
 msg_file=$1
 [ -f "$msg_file" ] || { echo "commit-msg: missing message file" >&2; exit 1; }
 subject=$(sed -n '1{s/^\xef\xbb\xbf//;p;}' "$msg_file")
-pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([[:alnum:]._/-]+\))?!?: .+'
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|experiment)(\([[:alnum:]._/-]+\))?!?: .+'
 if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
   cat >&2 <<'EOF'
 提交信息格式不符合 Conventional Commits。
-格式：<type>(可选 scope): <简明描述>
-示例：docs: add contribution guidelines
-支持类型：feat fix docs style refactor perf test build ci chore revert
+格式：<type>(可选 scope)[!]: <简明描述>
+示例：docs: add branch cleanup policy
+支持类型：feat fix docs style refactor perf test build ci chore revert experiment
 EOF
   exit 1
 fi
