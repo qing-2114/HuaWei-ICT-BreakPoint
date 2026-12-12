@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "retest_input",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "retry_count",
+    "patch_version",
+    "max_loss_before_cents",
+    "verification",
+    "max_loss_after_cents",
+    "attack_after"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "retry_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "patch_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "max_loss_before_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000000000
+    },
+    "verification": {
+      "type": "object",
+      "required": [
+        "patch_effective",
+        "retest_passed",
+        "ux_threshold",
+        "post_patch_loss_cents",
+        "remaining_attack_paths",
+        "normal_user_scenarios_total",
+        "normal_user_scenarios_preserved",
+        "ux_preservation_score",
+        "calculation_trace"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "patch_effective": {
+          "type": "boolean"
+        },
+        "retest_passed": {
+          "type": "boolean"
+        },
+        "ux_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "post_patch_loss_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "remaining_attack_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+          },
+          "minItems": 0,
+          "maxItems": 1,
+          "uniqueItems": true
+        },
+        "normal_user_scenarios_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "normal_user_scenarios_preserved": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ux_preservation_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "calculation_trace": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "if": {
+        "properties": {
+          "retest_passed": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "patch_effective": {
+            "const": true
+          },
+          "post_patch_loss_cents": {
+            "const": 0
+          },
+          "remaining_attack_paths": {
+            "const": []
+          }
+        }
+      },
+      "else": {}
+    },
+    "max_loss_after_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000000000
+    },
+    "attack_after": {
+      "type": "object",
+      "required": [
+        "currency",
+        "items",
+        "promotion_rules",
+        "exploit_action",
+        "refund_sku",
+        "refund_policy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "const": "CNY"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "sku",
+              "unit_price",
+              "quantity",
+              "cost"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+              },
+              "unit_price": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000000000
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "cost": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "promotion_rules": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "rule_id",
+                  "type",
+                  "threshold",
+                  "discount"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rule_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8,
+                    "pattern": "^R[1-9][0-9]*$"
+                  },
+                  "type": {
+                    "const": "threshold_off"
+                  },
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000000
+                  },
+                  "discount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000000
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "rule_id",
+                  "type",
+                  "rate_bps"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rule_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8,
+                    "pattern": "^R[1-9][0-9]*$"
+                  },
+                  "type": {
+                    "const": "member_rate"
+                  },
+                  "rate_bps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "rule_id",
+                  "type",
+                  "amount",
+                  "stackable"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rule_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8,
+                    "pattern": "^R[1-9][0-9]*$"
+                  },
+                  "type": {
+                    "const": "coupon"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000000
+                  },
+                  "stackable": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "exploit_action": {
+          "const": "partial_refund"
+        },
+        "refund_sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+        },
+        "refund_policy": {
+          "type": "object",
+          "required": [
+            "recalculate_or_claw_back_benefit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "recalculate_or_claw_back_benefit": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}

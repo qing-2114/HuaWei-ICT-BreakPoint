@@ -1,0 +1,1050 @@
+[
+  {
+    "schema": "attack_request",
+    "path": "business_params.budget_cap_cents",
+    "value": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 1.2
+      },
+      "random_seed": 20261212
+    }
+  },
+  {
+    "schema": "attack_request",
+    "path": "business_params.cost_ratio_bps",
+    "value": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 10001,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    }
+  },
+  {
+    "schema": "attack_request",
+    "path": "random_seed",
+    "value": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      }
+    }
+  },
+  {
+    "schema": "attack_request",
+    "path": "business_params.average_order_value_cents",
+    "value": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": true,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    }
+  },
+  {
+    "schema": "workflow_input",
+    "path": "rule_version",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "",
+      "request": {
+        "scenario_type": "ecommerce_promo",
+        "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+        "business_params": {
+          "average_order_value_cents": 30000,
+          "cost_ratio_bps": 6000,
+          "expected_orders": 10000,
+          "budget_cap_cents": 50000000
+        },
+        "random_seed": 20261212
+      }
+    }
+  },
+  {
+    "schema": "simulate_promo_exploit_output",
+    "path": "refund_cents",
+    "value": {
+      "valid": true,
+      "final_paid_cents": 26800,
+      "refund_cents": -1,
+      "merchant_net_cents": 16800,
+      "merchant_profit_cents": -1200,
+      "merchant_loss_cents": 1200,
+      "exploit_gain_cents": 3300,
+      "calculation_trace": [
+        "gross=40000 cents",
+        "R1: threshold discount 5000 cents",
+        "R2: member rate 4200 cents",
+        "R3: coupon discount 4000 cents",
+        "refund: gross item price without benefit clawback, 10000 cents"
+      ],
+      "assumptions": [
+        "threshold eligibility uses pre-discount merchandise total",
+        "promotion order is threshold_off, member_rate, then coupon",
+        "rate calculations use integer half-up rounding",
+        "non-clawback refunds use the returned item's gross price",
+        "refunded item's original payment is allocated pro rata with half-up rounding"
+      ]
+    }
+  },
+  {
+    "schema": "simulate_promo_exploit_output",
+    "path": "calculation_trace",
+    "value": {
+      "valid": true,
+      "final_paid_cents": 26800,
+      "refund_cents": 10000,
+      "merchant_net_cents": 16800,
+      "merchant_profit_cents": -1200,
+      "merchant_loss_cents": 1200,
+      "exploit_gain_cents": 3300,
+      "calculation_trace": [],
+      "assumptions": [
+        "threshold eligibility uses pre-discount merchandise total",
+        "promotion order is threshold_off, member_rate, then coupon",
+        "rate calculations use integer half-up rounding",
+        "non-clawback refunds use the returned item's gross price",
+        "refunded item's original payment is allocated pro rata with half-up rounding"
+      ]
+    }
+  },
+  {
+    "schema": "retest_response",
+    "path": "status",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "source": "LOCAL_TEST_HARNESS_ONLY",
+      "status": "success",
+      "error": {
+        "code": "MCP_NOT_CONNECTED",
+        "message": "simulate_promo_exploit 工具通道未连接或不可达，无法验证。"
+      },
+      "random_seed": 20261212,
+      "disclaimer": "基于输入参数的模拟估算，不构成真实损失预测。",
+      "simulation_params": "N/A",
+      "trace_ref": "local:promo-demo-001",
+      "patch_version": "N/A",
+      "brs_score_after": "N/A",
+      "max_loss_after_cents": "N/A",
+      "exposure_reduction_bps": "N/A",
+      "ux_preservation_score": "N/A",
+      "remaining_vulnerabilities": [],
+      "retest_status": "not_run",
+      "retest_summary": "simulate_promo_exploit 工具通道未连接或不可达，无法验证。",
+      "retry_count": 0,
+      "verification": "N/A",
+      "risk_before": "N/A",
+      "simulations": [],
+      "request_snapshot": {
+        "scenario_type": "ecommerce_promo",
+        "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+        "business_params": {
+          "average_order_value_cents": 30000,
+          "cost_ratio_bps": 6000,
+          "expected_orders": 10000,
+          "budget_cap_cents": 50000000
+        },
+        "random_seed": 20261212
+      },
+      "brs_basis": "demo",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50"
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "text": "会员88折"
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "text": "可叠加直播券"
+        },
+        {
+          "rule_id": "R4",
+          "type": "refund",
+          "text": "支持部分退货"
+        }
+      ],
+      "assumptions": [],
+      "missing_fields": [
+        "stacking_policy",
+        "stacking_order",
+        "refund_recalculation",
+        "user_limit",
+        "budget_cap"
+      ],
+      "attack_plans": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "unverified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents"
+          }
+        }
+      ],
+      "candidates": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "unverified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents"
+          }
+        }
+      ],
+      "vulnerabilities": [],
+      "conflicts": [],
+      "brs_components": {
+        "exposure": "N/A",
+        "exploitability": "N/A",
+        "scope": "N/A",
+        "confidence": "N/A"
+      },
+      "brs_score_before": "N/A",
+      "blue_patches": [],
+      "investigation_suggestions": [],
+      "max_loss_before_cents": "N/A",
+      "hourly_loss_curve_before": "N/A",
+      "rounds": [],
+      "baseline_digest": "64e44a676dfab66b4aaa339b61aafb76a1842040f783d72a247c1fc9457ebc4a",
+      "exposure_reduction_rate": "N/A",
+      "hourly_loss_curve_after": "N/A"
+    }
+  },
+  {
+    "schema": "retest_response",
+    "path": "retest_status",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "source": "LOCAL_TEST_HARNESS_ONLY",
+      "status": "needs_review",
+      "error": {
+        "code": "MCP_NOT_CONNECTED",
+        "message": "simulate_promo_exploit 工具通道未连接或不可达，无法验证。"
+      },
+      "random_seed": 20261212,
+      "disclaimer": "基于输入参数的模拟估算，不构成真实损失预测。",
+      "simulation_params": "N/A",
+      "trace_ref": "local:promo-demo-001",
+      "patch_version": "N/A",
+      "brs_score_after": "N/A",
+      "max_loss_after_cents": "N/A",
+      "exposure_reduction_bps": "N/A",
+      "ux_preservation_score": "N/A",
+      "remaining_vulnerabilities": [],
+      "retest_status": "passed",
+      "retest_summary": "simulate_promo_exploit 工具通道未连接或不可达，无法验证。",
+      "retry_count": 0,
+      "verification": "N/A",
+      "risk_before": "N/A",
+      "simulations": [],
+      "request_snapshot": {
+        "scenario_type": "ecommerce_promo",
+        "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+        "business_params": {
+          "average_order_value_cents": 30000,
+          "cost_ratio_bps": 6000,
+          "expected_orders": 10000,
+          "budget_cap_cents": 50000000
+        },
+        "random_seed": 20261212
+      },
+      "brs_basis": "demo",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50"
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "text": "会员88折"
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "text": "可叠加直播券"
+        },
+        {
+          "rule_id": "R4",
+          "type": "refund",
+          "text": "支持部分退货"
+        }
+      ],
+      "assumptions": [],
+      "missing_fields": [
+        "stacking_policy",
+        "stacking_order",
+        "refund_recalculation",
+        "user_limit",
+        "budget_cap"
+      ],
+      "attack_plans": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "unverified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents"
+          }
+        }
+      ],
+      "candidates": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "unverified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents"
+          }
+        }
+      ],
+      "vulnerabilities": [],
+      "conflicts": [],
+      "brs_components": {
+        "exposure": "N/A",
+        "exploitability": "N/A",
+        "scope": "N/A",
+        "confidence": "N/A"
+      },
+      "brs_score_before": "N/A",
+      "blue_patches": [],
+      "investigation_suggestions": [],
+      "max_loss_before_cents": "N/A",
+      "hourly_loss_curve_before": "N/A",
+      "rounds": [],
+      "baseline_digest": "64e44a676dfab66b4aaa339b61aafb76a1842040f783d72a247c1fc9457ebc4a",
+      "exposure_reduction_rate": "N/A",
+      "hourly_loss_curve_after": "N/A"
+    }
+  },
+  {
+    "schema": "judge_output",
+    "path": "vulnerabilities.0.evidence",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "vulnerabilities": [
+        {
+          "plan_id": "refund",
+          "rule_id": "R4",
+          "status": "verified",
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ]
+        }
+      ],
+      "candidates": [],
+      "conflicts": [],
+      "brs_components": {
+        "exposure": 80,
+        "exploitability": 60,
+        "scope": 50,
+        "confidence": 90
+      },
+      "brs_score_before": 71.0
+    }
+  },
+  {
+    "schema": "red_output",
+    "path": "attack_plans.0.status",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "attack_plans": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "verified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "red_output",
+    "path": "attack_plans.0.estimate_financial_exposure.loss_per_order_cents",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "attack_plans": [
+        {
+          "plan_id": "refund",
+          "strategy": "partial_refund",
+          "rule_id": "R4",
+          "rule_ids": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "preconditions": [
+            "原文未明确重算规则，按不扣回优惠的演示假设测试",
+            "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+            "演示假设直播券面额4000分且可叠加"
+          ],
+          "steps": [
+            "按规则顺序计算合成订单",
+            "退回凑单商品，对照重算与不重算的退款及净额"
+          ],
+          "status": "unverified",
+          "missing_evidence_code": "READY",
+          "simulate_promo_exploit": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "estimate_financial_exposure": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_source": "exploit_gain_cents",
+            "loss_per_order_cents": 123
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "verify_rule_patch_output",
+    "path": "ux_preservation_score",
+    "value": {
+      "patch_effective": true,
+      "retest_passed": true,
+      "ux_threshold": 0.8,
+      "post_patch_loss_cents": 0,
+      "remaining_attack_paths": [],
+      "normal_user_scenarios_total": 5,
+      "normal_user_scenarios_preserved": 4,
+      "ux_preservation_score": 1.1,
+      "calculation_trace": [
+        "pre_patch_exploit_gain=3300 cents",
+        "post_patch_merchant_loss=0 cents",
+        "normal_user_scenarios_preserved=4/5"
+      ]
+    }
+  },
+  {
+    "schema": "estimate_financial_exposure_output",
+    "path": "disclaimer",
+    "value": {
+      "p50_loss_cents": 8253300,
+      "p95_loss_cents": 8484300,
+      "max_loss_cents": 8764800,
+      "hourly_series": [
+        {
+          "hour": 1,
+          "p50_loss_cents": 343200,
+          "p95_loss_cents": 389400,
+          "max_loss_cents": 458700
+        },
+        {
+          "hour": 2,
+          "p50_loss_cents": 686400,
+          "p95_loss_cents": 755700,
+          "max_loss_cents": 848100
+        },
+        {
+          "hour": 3,
+          "p50_loss_cents": 1032900,
+          "p95_loss_cents": 1115400,
+          "max_loss_cents": 1207800
+        },
+        {
+          "hour": 4,
+          "p50_loss_cents": 1376100,
+          "p95_loss_cents": 1471800,
+          "max_loss_cents": 1574100
+        },
+        {
+          "hour": 5,
+          "p50_loss_cents": 1719300,
+          "p95_loss_cents": 1828200,
+          "max_loss_cents": 1940400
+        },
+        {
+          "hour": 6,
+          "p50_loss_cents": 2065800,
+          "p95_loss_cents": 2181300,
+          "max_loss_cents": 2293500
+        },
+        {
+          "hour": 7,
+          "p50_loss_cents": 2409000,
+          "p95_loss_cents": 2531100,
+          "max_loss_cents": 2663100
+        },
+        {
+          "hour": 8,
+          "p50_loss_cents": 2752200,
+          "p95_loss_cents": 2884200,
+          "max_loss_cents": 3032700
+        },
+        {
+          "hour": 9,
+          "p50_loss_cents": 3098700,
+          "p95_loss_cents": 3237300,
+          "max_loss_cents": 3412200
+        },
+        {
+          "hour": 10,
+          "p50_loss_cents": 3441900,
+          "p95_loss_cents": 3587100,
+          "max_loss_cents": 3775200
+        },
+        {
+          "hour": 11,
+          "p50_loss_cents": 3785100,
+          "p95_loss_cents": 3936900,
+          "max_loss_cents": 4141500
+        },
+        {
+          "hour": 12,
+          "p50_loss_cents": 4131600,
+          "p95_loss_cents": 4290000,
+          "max_loss_cents": 4471500
+        },
+        {
+          "hour": 13,
+          "p50_loss_cents": 4474800,
+          "p95_loss_cents": 4639800,
+          "max_loss_cents": 4851000
+        },
+        {
+          "hour": 14,
+          "p50_loss_cents": 4818000,
+          "p95_loss_cents": 4996200,
+          "max_loss_cents": 5214000
+        },
+        {
+          "hour": 15,
+          "p50_loss_cents": 5157900,
+          "p95_loss_cents": 5342700,
+          "max_loss_cents": 5580300
+        },
+        {
+          "hour": 16,
+          "p50_loss_cents": 5504400,
+          "p95_loss_cents": 5692500,
+          "max_loss_cents": 5936700
+        },
+        {
+          "hour": 17,
+          "p50_loss_cents": 5850900,
+          "p95_loss_cents": 6042300,
+          "max_loss_cents": 6256800
+        },
+        {
+          "hour": 18,
+          "p50_loss_cents": 6190800,
+          "p95_loss_cents": 6392100,
+          "max_loss_cents": 6626400
+        },
+        {
+          "hour": 19,
+          "p50_loss_cents": 6534000,
+          "p95_loss_cents": 6741900,
+          "max_loss_cents": 6966300
+        },
+        {
+          "hour": 20,
+          "p50_loss_cents": 6877200,
+          "p95_loss_cents": 7091700,
+          "max_loss_cents": 7362300
+        },
+        {
+          "hour": 21,
+          "p50_loss_cents": 7223700,
+          "p95_loss_cents": 7434900,
+          "max_loss_cents": 7708800
+        },
+        {
+          "hour": 22,
+          "p50_loss_cents": 7566900,
+          "p95_loss_cents": 7784700,
+          "max_loss_cents": 8048700
+        },
+        {
+          "hour": 23,
+          "p50_loss_cents": 7906800,
+          "p95_loss_cents": 8127900,
+          "max_loss_cents": 8457900
+        },
+        {
+          "hour": 24,
+          "p50_loss_cents": 8253300,
+          "p95_loss_cents": 8484300,
+          "max_loss_cents": 8764800
+        }
+      ],
+      "simulation_parameters": {
+        "loss_per_order_cents": 3300,
+        "expected_orders": 10000,
+        "exploit_difficulty": 3,
+        "has_budget_cap": true,
+        "budget_cap_cents": 50000000,
+        "time_horizon_hours": 24,
+        "simulation_runs": 5000,
+        "random_seed": 20261212,
+        "exploit_success_rate_assumption": 0.25
+      },
+      "estimate_type": "parameterized_simulation_not_a_prediction",
+      "assumptions": [
+        "orders are distributed as evenly as possible across hours",
+        "per-order exploit probability equals 1 divided by exploit difficulty plus one",
+        "hourly exploit counts use a normal approximation to a binomial distribution"
+      ],
+      "disclaimer": "真实损失预测"
+    }
+  },
+  {
+    "schema": "parser_output",
+    "path": "fabricated_cents",
+    "value": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50"
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "text": "会员88折"
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "text": "可叠加直播券"
+        },
+        {
+          "rule_id": "R4",
+          "type": "refund",
+          "text": "支持部分退货"
+        }
+      ],
+      "missing_fields": [
+        "stacking_policy",
+        "stacking_order",
+        "refund_recalculation",
+        "user_limit",
+        "budget_cap"
+      ],
+      "assumptions": [],
+      "reason": "OK",
+      "fabricated_cents": 1
+    }
+  }
+]

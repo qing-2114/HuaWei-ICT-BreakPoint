@@ -1,0 +1,557 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "red_output",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "attack_plans"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "attack_plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "rule_id",
+          "preconditions",
+          "steps",
+          "rule_ids",
+          "strategy",
+          "status",
+          "simulate_promo_exploit",
+          "estimate_financial_exposure",
+          "missing_evidence_code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8,
+            "pattern": "^R[1-9][0-9]*$"
+          },
+          "preconditions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+            },
+            "minItems": 2,
+            "maxItems": 32
+          },
+          "rule_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8,
+              "pattern": "^R[1-9][0-9]*$"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "strategy": {
+            "enum": [
+              "stacking",
+              "partial_refund",
+              "limit",
+              "budget",
+              "boundary"
+            ]
+          },
+          "status": {
+            "const": "unverified"
+          },
+          "simulate_promo_exploit": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "currency",
+                  "items",
+                  "promotion_rules",
+                  "exploit_action",
+                  "refund_sku",
+                  "refund_policy"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "currency": {
+                    "const": "CNY"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "sku",
+                        "unit_price",
+                        "quantity",
+                        "cost"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "sku": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+                        },
+                        "unit_price": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000000000
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "cost": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1000000000000
+                        }
+                      }
+                    },
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  },
+                  "promotion_rules": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "rule_id",
+                            "type",
+                            "threshold",
+                            "discount"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "rule_id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 8,
+                              "pattern": "^R[1-9][0-9]*$"
+                            },
+                            "type": {
+                              "const": "threshold_off"
+                            },
+                            "threshold": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000000000
+                            },
+                            "discount": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000000000
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "rule_id",
+                            "type",
+                            "rate_bps"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "rule_id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 8,
+                              "pattern": "^R[1-9][0-9]*$"
+                            },
+                            "type": {
+                              "const": "member_rate"
+                            },
+                            "rate_bps": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 10000
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "rule_id",
+                            "type",
+                            "amount",
+                            "stackable"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "rule_id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 8,
+                              "pattern": "^R[1-9][0-9]*$"
+                            },
+                            "type": {
+                              "const": "coupon"
+                            },
+                            "amount": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000000000
+                            },
+                            "stackable": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  },
+                  "exploit_action": {
+                    "const": "partial_refund"
+                  },
+                  "refund_sku": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+                  },
+                  "refund_policy": {
+                    "type": "object",
+                    "required": [
+                      "recalculate_or_claw_back_benefit"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "recalculate_or_claw_back_benefit": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimate_financial_exposure": {
+            "type": "object",
+            "required": [
+              "loss_source",
+              "expected_orders",
+              "exploit_difficulty",
+              "has_budget_cap",
+              "time_horizon_hours",
+              "simulation_runs",
+              "random_seed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "loss_source": {
+                "const": "exploit_gain_cents"
+              },
+              "expected_orders": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "exploit_difficulty": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "has_budget_cap": {
+                "type": "boolean"
+              },
+              "budget_cap_cents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000000
+              },
+              "time_horizon_hours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8760
+              },
+              "simulation_runs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20000
+              },
+              "random_seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              }
+            },
+            "if": {
+              "properties": {
+                "has_budget_cap": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "budget_cap_cents"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "budget_cap_cents"
+                ]
+              }
+            }
+          },
+          "missing_evidence_code": {
+            "enum": [
+              "READY",
+              "USER_HISTORY",
+              "BUDGET_USAGE",
+              "UNSUPPORTED_ACTION",
+              "REFUND_UNSPECIFIED",
+              "UNSUPPORTED_ORDER",
+              "ZERO_PRICE"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "missing_evidence_code": {
+              "const": "READY"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "simulate_promo_exploit": {
+              "type": "object",
+              "required": [
+                "currency",
+                "items",
+                "promotion_rules",
+                "exploit_action",
+                "refund_sku",
+                "refund_policy"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "const": "CNY"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "sku",
+                      "unit_price",
+                      "quantity",
+                      "cost"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "sku": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+                      },
+                      "unit_price": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000000000
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "cost": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000
+                      }
+                    }
+                  },
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "uniqueItems": true
+                },
+                "promotion_rules": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "rule_id",
+                          "type",
+                          "threshold",
+                          "discount"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "rule_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8,
+                            "pattern": "^R[1-9][0-9]*$"
+                          },
+                          "type": {
+                            "const": "threshold_off"
+                          },
+                          "threshold": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000000000
+                          },
+                          "discount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000000000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "rule_id",
+                          "type",
+                          "rate_bps"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "rule_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8,
+                            "pattern": "^R[1-9][0-9]*$"
+                          },
+                          "type": {
+                            "const": "member_rate"
+                          },
+                          "rate_bps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "rule_id",
+                          "type",
+                          "amount",
+                          "stackable"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "rule_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8,
+                            "pattern": "^R[1-9][0-9]*$"
+                          },
+                          "type": {
+                            "const": "coupon"
+                          },
+                          "amount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000000000
+                          },
+                          "stackable": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 0,
+                  "maxItems": 100,
+                  "uniqueItems": true
+                },
+                "exploit_action": {
+                  "const": "partial_refund"
+                },
+                "refund_sku": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+                },
+                "refund_policy": {
+                  "type": "object",
+                  "required": [
+                    "recalculate_or_claw_back_benefit"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "recalculate_or_claw_back_benefit": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "simulate_promo_exploit": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    }
+  }
+}

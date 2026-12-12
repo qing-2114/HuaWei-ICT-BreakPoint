@@ -1,0 +1,183 @@
+{
+  "action": "attack",
+  "request": {
+    "scenario_type": "ecommerce_promo",
+    "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+    "business_params": {
+      "average_order_value_cents": 30000,
+      "cost_ratio_bps": 6000,
+      "expected_orders": 10000,
+      "budget_cap_cents": 50000000
+    },
+    "random_seed": 20261212
+  },
+  "response": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "source": "LOCAL_TEST_HARNESS_ONLY",
+    "status": "needs_review",
+    "error": {
+      "code": "UNVERIFIED_RISK",
+      "message": "缺少完整复现证据，未执行复测"
+    },
+    "random_seed": 20261212,
+    "business_params": {
+      "average_order_value_cents": 30000,
+      "cost_ratio_bps": 6000,
+      "expected_orders": 10000,
+      "budget_cap_cents": 50000000
+    },
+    "simulation_params": null,
+    "disclaimer": "基于输入参数的模拟估算，不构成真实损失预测。",
+    "trace_ref": "test:promo-demo-001",
+    "brs_score_before": null,
+    "max_loss_before_cents": null,
+    "tool_calls": [
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok"
+      }
+    ],
+    "hourly_loss_curve_before": null,
+    "parsed_rules": [
+      {
+        "rule_id": "R1",
+        "type": "threshold_off",
+        "text": "满300减50"
+      },
+      {
+        "rule_id": "R2",
+        "type": "member_rate",
+        "text": "会员88折"
+      },
+      {
+        "rule_id": "R3",
+        "type": "coupon",
+        "text": "可叠加直播券"
+      },
+      {
+        "rule_id": "R4",
+        "type": "refund",
+        "text": "支持部分退货"
+      }
+    ],
+    "assumptions": [
+      "BRS 分项采用项目演示参数。"
+    ],
+    "unknowns": [
+      "优惠互斥条件待确认",
+      "优惠叠加顺序待确认",
+      "部分退货是否重算或扣回优惠待确认",
+      "单用户参与次数待确认",
+      "活动条款中的预算上限待确认",
+      "R4（refund）待调查，请补充同一路径的复现证据。"
+    ],
+    "attack_plans": [
+      {
+        "plan_id": "refund",
+        "strategy": "partial_refund",
+        "rule_id": "R4",
+        "rule_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "preconditions": [
+          "原文未明确重算规则，按不扣回优惠的演示假设测试",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "演示假设直播券面额4000分且可叠加"
+        ],
+        "steps": [
+          "按规则顺序计算合成订单",
+          "退回凑单商品，对照重算与不重算的退款及净额"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "READY",
+        "simulate_promo_exploit": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      }
+    ],
+    "blue_patches": [],
+    "candidates": [
+      {
+        "plan_id": "refund",
+        "rule_id": "R4",
+        "title": "候选风险，尚无完整复现证据",
+        "severity": "medium",
+        "status": "candidate",
+        "steps": [
+          "按规则顺序计算合成订单",
+          "退回凑单商品，对照重算与不重算的退款及净额"
+        ],
+        "precondition": "原文未明确重算规则，按不扣回优惠的演示假设测试；合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠；演示假设直播券面额4000分且可叠加",
+        "proof": null
+      }
+    ],
+    "vulnerabilities": [],
+    "investigation_suggestions": [
+      {
+        "plan_id": "refund",
+        "rule_id": "R4",
+        "missing_evidence_code": "NOT_REPRODUCED"
+      }
+    ],
+    "brs_basis": "demo",
+    "brs_components_before": {
+      "exposure": 80,
+      "exploitability": 60,
+      "impact": 50,
+      "confidence": 90
+    },
+    "message": "缺少完整复现证据，未执行复测"
+  }
+}

@@ -1,0 +1,627 @@
+{
+  "version": "2.0",
+  "artifact": "LOCAL_BLUEPRINT_ONLY",
+  "purpose": "手工画布蓝图，已本地真实 MCP 引擎验证，待华为云控制台实测",
+  "contract": "../contracts/breakpoint.schema.json",
+  "entry": "Start",
+  "terminal": "End",
+  "state": {
+    "retry_count": 0,
+    "previous_patches": [],
+    "remaining_attack_paths": [],
+    "mcp_proofs": [],
+    "brs_components": {
+      "exposure": "N/A",
+      "exploitability": "N/A",
+      "scope": "N/A",
+      "confidence": "N/A"
+    },
+    "scenario_id": "local-invalid",
+    "rule_version": "v1",
+    "random_seed": "N/A",
+    "business_params": "N/A",
+    "disclaimer": "基于输入参数的模拟估算，不构成真实损失预测。",
+    "simulation_params": "N/A",
+    "parsed_rules": [],
+    "assumptions": [],
+    "missing_fields": [],
+    "attack_plans": [],
+    "candidates": [],
+    "vulnerabilities": [],
+    "conflicts": [],
+    "blue_patches": [],
+    "investigation_suggestions": [],
+    "brs_basis": "N/A",
+    "risk_before": "N/A",
+    "request_snapshot": "N/A",
+    "baseline_digest": "N/A",
+    "simulations": [],
+    "rounds": [],
+    "brs_score_before": "N/A",
+    "brs_score_after": "N/A",
+    "max_loss_before_cents": "N/A",
+    "hourly_loss_curve_before": "N/A",
+    "patch_version": "N/A",
+    "max_loss_after_cents": "N/A",
+    "hourly_loss_curve_after": "N/A",
+    "exposure_reduction_rate": "N/A",
+    "exposure_reduction_bps": "N/A",
+    "ux_preservation_score": "N/A",
+    "remaining_vulnerabilities": [],
+    "verification": "N/A",
+    "baseline_exposure": "N/A",
+    "attack_before": null,
+    "attack_after": null,
+    "search_text": "",
+    "normal_user_scenarios": [],
+    "plan": null,
+    "round": 0,
+    "context": {
+      "trace": [],
+      "source": "LOCAL_REAL_MCP",
+      "trace_ref": "local:local-invalid"
+    },
+    "terminal": {
+      "status": "failed",
+      "error": null,
+      "retest_summary": "未执行复测",
+      "retest_status": "not_run"
+    }
+  },
+  "limits": {
+    "max_plans": 32,
+    "max_rounds": 2,
+    "first_index": 0,
+    "second_index": 1,
+    "exhausted_count": 2,
+    "min_ux": 0.8,
+    "node_retries": 0
+  },
+  "nodes": {
+    "Start": {
+      "kind": "input",
+      "input": "workflow_input",
+      "next": {
+        "ok": "KBB",
+        "NO_PROMO_RULE": "Report"
+      },
+      "assign": {
+        "state.scenario_id": "Start.scenario_id",
+        "state.rule_version": "Start.rule_version",
+        "state.random_seed": "Start.request.random_seed",
+        "state.business_params": "Start.request.business_params",
+        "state.normal_user_scenarios": "check_normal(config.baseline.scenarios) then pairs(config.baseline.scenarios)",
+        "state.baseline_digest": "digest(config.baseline.scenarios)",
+        "state.search_text": "Start.request.raw_rule_text + space",
+        "state.context.source": "trusted transport identity",
+        "state.context.trace_ref": "TRACE_PREFIX[state.context.source] + Start.scenario_id",
+        "state.brs_basis": "demo if reviewed input, provided if supplied, else N/A",
+        "state.brs_components": "components(config.components if demo else supplied or {})"
+      }
+    },
+    "KBB": {
+      "kind": "retrieval",
+      "kb_type": "B",
+      "library": "BreakPoint-B-规则术语",
+      "query": "state.search_text",
+      "output": "judge_input.properties.knowledge",
+      "next": {
+        "ok": "Parser"
+      },
+      "normalize": "normalize_cards(B, output_list)"
+    },
+    "Parser": {
+      "kind": "llm",
+      "prompt": "../agents/parser/system.txt",
+      "input": "parser_input",
+      "output": "parser_output",
+      "bindings": {
+        "scenario_id": "Start.scenario_id",
+        "rule_version": "Start.rule_version",
+        "request": "Start.request",
+        "knowledge": "KBB"
+      },
+      "next": {
+        "NO_PROMO_RULE": "Report",
+        "OK": "KBA"
+      },
+      "assign": {
+        "state.parsed_rules": "Parser.parsed_rules",
+        "state.missing_fields": "Parser.missing_fields",
+        "state.assumptions": "Parser.assumptions",
+        "state.request_snapshot": "Start.request",
+        "state.search_text": "state.search_text + join(Parser.missing_fields, space)"
+      },
+      "apply_assign_if": "reason == OK"
+    },
+    "KBA": {
+      "kind": "retrieval",
+      "kb_type": "A",
+      "library": "BreakPoint-A-攻击假设",
+      "query": "state.search_text",
+      "output": "red_input.properties.knowledge",
+      "next": {
+        "ok": "Red"
+      },
+      "normalize": "normalize_cards(A, output_list)"
+    },
+    "Red": {
+      "kind": "llm",
+      "prompt": "../agents/red/system.txt",
+      "input": "red_input",
+      "output": "red_output",
+      "bindings": {
+        "scenario_id": "Start.scenario_id",
+        "rule_version": "Start.rule_version",
+        "request": "Start.request",
+        "parser": "Parser",
+        "knowledge": "KBA"
+      },
+      "next": {
+        "ok": "Plans"
+      },
+      "assign": {
+        "state.attack_plans": "Red.attack_plans",
+        "state.candidates": "Red.attack_plans"
+      }
+    },
+    "Plans": {
+      "kind": "foreach",
+      "items": "Red.attack_plans",
+      "item": "plan",
+      "next": {
+        "next_item": "simulate_promo_exploit",
+        "done": "Judge",
+        "score": "calculate_risk_metrics"
+      },
+      "filter": "missing_evidence_code == READY",
+      "score": "all plans have proofs and plans nonempty"
+    },
+    "simulate_promo_exploit": {
+      "kind": "mcp",
+      "input": "simulate_promo_exploit_input",
+      "output": "simulate_promo_exploit_output",
+      "bindings": {
+        "currency": "plan.simulate_promo_exploit.currency",
+        "items": "plan.simulate_promo_exploit.items",
+        "promotion_rules": "plan.simulate_promo_exploit.promotion_rules",
+        "exploit_action": "plan.simulate_promo_exploit.exploit_action",
+        "refund_sku": "plan.simulate_promo_exploit.refund_sku",
+        "refund_policy": "plan.simulate_promo_exploit.refund_policy"
+      },
+      "next": {
+        "valid": "estimate_financial_exposure",
+        "not_reproduced": "Plans"
+      },
+      "assign": {
+        "state.simulations": "append(plan.plan_id, simulate_promo_exploit)"
+      },
+      "valid": "valid and plan.strategy == partial_refund and merchant_loss_cents > 0 and exploit_gain_cents > 0"
+    },
+    "estimate_financial_exposure": {
+      "kind": "mcp",
+      "input": "estimate_financial_exposure_input",
+      "output": "estimate_financial_exposure_output",
+      "bindings": {
+        "loss_per_order_cents": "simulate_promo_exploit.exploit_gain_cents",
+        "expected_orders": "plan.estimate_financial_exposure.expected_orders",
+        "exploit_difficulty": "plan.estimate_financial_exposure.exploit_difficulty",
+        "has_budget_cap": "plan.estimate_financial_exposure.has_budget_cap",
+        "budget_cap_cents": "plan.estimate_financial_exposure.budget_cap_cents",
+        "time_horizon_hours": "plan.estimate_financial_exposure.time_horizon_hours",
+        "simulation_runs": "plan.estimate_financial_exposure.simulation_runs",
+        "random_seed": "plan.estimate_financial_exposure.random_seed"
+      },
+      "next": {
+        "proof_saved": "Plans"
+      },
+      "assign": {
+        "state.mcp_proofs": "append(bound SIM and EST requests, results, digests, tool version, source, plan and rule IDs)"
+      },
+      "omit_if_uncapped": "budget_cap_cents"
+    },
+    "calculate_risk_metrics": {
+      "kind": "mcp",
+      "tool": "calculate_risk_metrics",
+      "input": "calculate_risk_metrics_input",
+      "output": "calculate_risk_metrics_output",
+      "bindings": {
+        "financial_exposure_score": "state.brs_components.exposure",
+        "exploitability_score": "state.brs_components.exploitability",
+        "impact_scope_score": "state.brs_components.scope",
+        "evidence_confidence_score": "state.brs_components.confidence"
+      },
+      "next": {
+        "ok": "Judge"
+      },
+      "omit_if_missing": true
+    },
+    "Judge": {
+      "kind": "llm",
+      "prompt": "../agents/judge/system.txt",
+      "input": "judge_input",
+      "output": "judge_output",
+      "bindings": {
+        "scenario_id": "Start.scenario_id",
+        "rule_version": "Start.rule_version",
+        "parser": "Parser",
+        "attack_plans": "Red.attack_plans",
+        "mcp_proofs": "state.mcp_proofs",
+        "knowledge": "KBB",
+        "brs_components": "state.brs_components",
+        "request": "Start.request",
+        "source": "state.context.source"
+      },
+      "next": {
+        "EVIDENCE_CONFLICT": "Report",
+        "ok": "KBC"
+      },
+      "assign": {
+        "state.candidates": "Judge.candidates",
+        "state.vulnerabilities": "Judge.vulnerabilities",
+        "state.conflicts": "Judge.conflicts",
+        "state.brs_components": "Judge.brs_components",
+        "state.brs_score_before": "Judge.brs_score_before",
+        "state.baseline_exposure": "max_by(exposure.max_loss_cents, checked proofs) or N/A",
+        "state.simulation_params": "state.baseline_exposure.exposure_request or N/A",
+        "state.max_loss_before_cents": "state.baseline_exposure.exposure.max_loss_cents or N/A",
+        "state.hourly_loss_curve_before": "curve(state.baseline_exposure.exposure) or N/A",
+        "state.risk_before": "calculate_risk_metrics or N/A",
+        "state.attack_before": "state.baseline_exposure.request or N/A"
+      }
+    },
+    "KBC": {
+      "kind": "retrieval",
+      "kb_type": "C",
+      "library": "BreakPoint-C-补丁模板",
+      "query": "state.search_text",
+      "output": "blue_input.properties.knowledge",
+      "next": {
+        "ok": "Blue"
+      },
+      "normalize": "normalize_cards(C, output_list)"
+    },
+    "Blue": {
+      "kind": "llm",
+      "prompt": "../agents/blue/system.txt",
+      "input": "blue_input",
+      "output": "blue_output",
+      "bindings": {
+        "scenario_id": "Start.scenario_id",
+        "rule_version": "Start.rule_version",
+        "parser": "Parser",
+        "vulnerabilities": "Judge.vulnerabilities",
+        "candidates": "Judge.candidates",
+        "knowledge": "KBC",
+        "retry_count": "state.retry_count",
+        "previous_patches": "state.previous_patches",
+        "remaining_attack_paths": "state.remaining_attack_paths"
+      },
+      "next": {
+        "UNVERIFIED_RISK": "Report",
+        "ready": "verify_rule_patch"
+      },
+      "assign": {
+        "state.blue_patches": "Blue.blue_patches",
+        "state.investigation_suggestions": "Blue.investigation_suggestions"
+      },
+      "on_ready": {
+        "state.patch_version": "next_version(Start.rule_version, state.round)",
+        "state.attack_after": "patched_order(original plan, Blue.blue_patches)",
+        "state.rounds": "append round_snapshot with version and Blue",
+        "state.terminal.retest_status": "failed"
+      },
+      "on_enter": {
+        "state.round": "state.retry_count + 1",
+        "reset": "guards.reset_before_blue"
+      }
+    },
+    "verify_rule_patch": {
+      "kind": "mcp",
+      "tool": "verify_rule_patch",
+      "input": "verify_rule_patch_input",
+      "output": "verify_rule_patch_output",
+      "bindings": {
+        "attack_before": "state.attack_before",
+        "attack_after": "state.attack_after",
+        "normal_user_scenarios": "state.normal_user_scenarios",
+        "ux_threshold": "limits.min_ux"
+      },
+      "next": {
+        "ok": "SimAfter"
+      },
+      "context": {
+        "random_seed": "Start.request.random_seed",
+        "baseline": "state.simulation_params",
+        "patch_version": "state.patch_version",
+        "original_plans": "Red.attack_plans",
+        "patches": "Blue.blue_patches"
+      },
+      "assign": {
+        "state.rounds[current].verification": "verify_rule_patch"
+      }
+    },
+    "SimAfter": {
+      "kind": "mcp",
+      "tool": "simulate_promo_exploit",
+      "input": "simulate_promo_exploit_input",
+      "output": "simulate_promo_exploit_output",
+      "bindings": {
+        "currency": "state.attack_after.currency",
+        "items": "state.attack_after.items",
+        "promotion_rules": "state.attack_after.promotion_rules",
+        "exploit_action": "state.attack_after.exploit_action",
+        "refund_sku": "state.attack_after.refund_sku",
+        "refund_policy": "state.attack_after.refund_policy"
+      },
+      "next": {
+        "ok": "EstimateAfter"
+      },
+      "assign": {
+        "state.rounds[current].simulation": "SimAfter"
+      }
+    },
+    "EstimateAfter": {
+      "kind": "mcp",
+      "tool": "estimate_financial_exposure",
+      "input": "estimate_financial_exposure_input",
+      "output": "estimate_financial_exposure_output",
+      "bindings": {
+        "loss_per_order_cents": "SimAfter.exploit_gain_cents",
+        "expected_orders": "state.simulation_params.expected_orders",
+        "exploit_difficulty": "state.simulation_params.exploit_difficulty",
+        "has_budget_cap": "state.simulation_params.has_budget_cap",
+        "budget_cap_cents": "state.simulation_params.budget_cap_cents",
+        "time_horizon_hours": "state.simulation_params.time_horizon_hours",
+        "simulation_runs": "state.simulation_params.simulation_runs",
+        "random_seed": "state.simulation_params.random_seed"
+      },
+      "next": {
+        "ok": "RiskAfter"
+      },
+      "omit_if_uncapped": "budget_cap_cents",
+      "context": {
+        "baseline": "state.simulation_params"
+      },
+      "assign": {
+        "state.rounds[current].exposure": "EstimateAfter"
+      }
+    },
+    "RiskAfter": {
+      "kind": "mcp",
+      "tool": "calculate_risk_metrics",
+      "input": "calculate_risk_metrics_input",
+      "output": "calculate_risk_metrics_output",
+      "bindings": {
+        "loss_before_cents": "state.max_loss_before_cents",
+        "loss_after_cents": "EstimateAfter.max_loss_cents"
+      },
+      "next": {
+        "ok": "Retest"
+      },
+      "assign": {
+        "state.rounds[current].metrics": "RiskAfter"
+      }
+    },
+    "Retest": {
+      "kind": "llm",
+      "prompt": "../agents/retest/system.txt",
+      "input": "retest_input",
+      "output": "retest_output",
+      "bindings": {
+        "scenario_id": "Start.scenario_id",
+        "rule_version": "Start.rule_version",
+        "retry_count": "state.retry_count",
+        "patch_version": "state.patch_version",
+        "max_loss_before_cents": "state.max_loss_before_cents",
+        "verification": "verify_rule_patch",
+        "max_loss_after_cents": "EstimateAfter.max_loss_cents",
+        "attack_after": "state.attack_after"
+      },
+      "next": {
+        "ok": "Decision"
+      },
+      "assign": {
+        "state.rounds[current].verdict": "Retest"
+      }
+    },
+    "Decision": {
+      "kind": "condition",
+      "next": {
+        "UX_REGRESSION_FAILED": "Report",
+        "passed": "Report",
+        "retry": "Blue",
+        "MAX_RETRY_EXCEEDED": "Report"
+      },
+      "assign": {
+        "state.verification": "verify_rule_patch",
+        "state.remaining_vulnerabilities": "map refund SKU to original plan_id",
+        "state.ux_preservation_score": "verify_rule_patch.ux_preservation_score",
+        "state.max_loss_after_cents": "EstimateAfter.max_loss_cents",
+        "state.hourly_loss_curve_after": "curve(EstimateAfter)",
+        "state.exposure_reduction_bps": "Retest.exposure_reduction_bps",
+        "state.exposure_reduction_rate": "RiskAfter.exposure_reduction_rate",
+        "state.brs_score_after": "RiskAfter.brs_score"
+      }
+    },
+    "Report": {
+      "kind": "aggregate",
+      "output": "workflow_output",
+      "next": {
+        "ok": "End"
+      },
+      "bindings": {
+        "scenario_id": "state.scenario_id",
+        "rule_version": "state.rule_version",
+        "source": "state.context.source",
+        "status": "state.terminal.status",
+        "error": "state.terminal.error",
+        "random_seed": "state.random_seed",
+        "disclaimer": "state.disclaimer",
+        "simulation_params": "state.simulation_params",
+        "trace_ref": "state.context.trace_ref",
+        "parsed_rules": "state.parsed_rules",
+        "missing_fields": "state.missing_fields",
+        "assumptions": "state.assumptions",
+        "candidates": "state.candidates",
+        "vulnerabilities": "state.vulnerabilities",
+        "conflicts": "state.conflicts",
+        "brs_components": "state.brs_components",
+        "brs_score_before": "state.brs_score_before",
+        "blue_patches": "state.blue_patches",
+        "investigation_suggestions": "state.investigation_suggestions",
+        "max_loss_before_cents": "state.max_loss_before_cents",
+        "hourly_loss_curve_before": "state.hourly_loss_curve_before",
+        "patch_version": "state.patch_version",
+        "brs_score_after": "state.brs_score_after",
+        "max_loss_after_cents": "state.max_loss_after_cents",
+        "exposure_reduction_bps": "state.exposure_reduction_bps",
+        "ux_preservation_score": "state.ux_preservation_score",
+        "remaining_vulnerabilities": "state.remaining_vulnerabilities",
+        "retest_status": "state.terminal.retest_status",
+        "retest_summary": "state.terminal.retest_summary",
+        "retry_count": "state.retry_count",
+        "verification": "state.verification",
+        "trace": "state.context.trace",
+        "business_params": "state.business_params",
+        "attack_plans": "state.attack_plans",
+        "risk_before": "state.risk_before",
+        "simulations": "state.simulations",
+        "rounds": "state.rounds",
+        "baseline_digest": "state.baseline_digest",
+        "request_snapshot": "state.request_snapshot",
+        "brs_basis": "state.brs_basis",
+        "hourly_loss_curve_after": "state.hourly_loss_curve_after",
+        "exposure_reduction_rate": "state.exposure_reduction_rate"
+      }
+    },
+    "End": {
+      "kind": "output",
+      "input": "workflow_output",
+      "next": {}
+    }
+  },
+  "guards": {
+    "no_plan_or_unverified": "Judge.vulnerabilities is empty OR Judge.candidates is nonempty",
+    "conflict": "Judge.conflicts is nonempty",
+    "common": "Stop on first error. Validate evidence and compare model outputs with deterministic guards before routing.",
+    "priority": [
+      "node_failure",
+      "UX_REGRESSION_FAILED",
+      "passed",
+      "retry",
+      "MAX_RETRY_EXCEEDED"
+    ],
+    "passed": "retry_count < 2 AND retest_passed AND patch_effective AND post_patch_loss_cents == 0 AND remaining_attack_paths is empty AND preserved * 5 >= total * 4 AND ux_preservation_score >= 0.80 AND Retest.decision == passed",
+    "retry": "retry_count == 0 AND ux_preservation_score >= 0.80 AND residual_risk AND Retest.decision == retry",
+    "retry_updates": {
+      "retry_count": 1,
+      "previous_patches": "Blue.blue_patches",
+      "remaining_attack_paths": "state.remaining_vulnerabilities"
+    },
+    "exhausted_updates": {
+      "retry_count": 2
+    },
+    "reset_before_blue": {
+      "verification": "N/A",
+      "remaining_vulnerabilities": [],
+      "ux_preservation_score": "N/A",
+      "max_loss_after_cents": "N/A",
+      "hourly_loss_curve_after": "N/A",
+      "exposure_reduction_rate": "N/A",
+      "exposure_reduction_bps": "N/A",
+      "brs_score_after": "N/A"
+    }
+  },
+  "outcomes": {
+    "completed": [
+      "passed"
+    ],
+    "needs_review": [
+      "MCP_NOT_CONNECTED",
+      "EVIDENCE_CONFLICT",
+      "UNVERIFIED_RISK",
+      "UX_REGRESSION_FAILED",
+      "MAX_RETRY_EXCEEDED"
+    ],
+    "failed": [
+      "INVALID_INPUT",
+      "NO_PROMO_RULE",
+      "INVALID_AGENT_OUTPUT",
+      "MCP_TIMEOUT",
+      "MCP_AUTH_ERROR",
+      "INVALID_MCP_RESPONSE",
+      "AGENT_TIMEOUT",
+      "NODE_FAILED"
+    ]
+  },
+  "failure_route": {
+    "default": "Report",
+    "report_failure": "abort",
+    "partial_results": "no_pass",
+    "before_judge": {
+      "state.candidates": "state.attack_plans",
+      "state.vulnerabilities": [],
+      "state.blue_patches": []
+    },
+    "on_error": {
+      "state.terminal.error": "first safe code and message",
+      "state.terminal.status": "lookup outcomes by code",
+      "state.terminal.retest_summary": "safe message"
+    },
+    "invalid_input": "HTTP 422 invalid_input_response",
+    "success": {
+      "state.terminal.status": "completed",
+      "state.terminal.retest_status": "passed",
+      "state.terminal.error": null,
+      "state.terminal.retest_summary": "trusted summary for transport source"
+    },
+    "before_judge_scores": {
+      "state.brs_components": {
+        "exposure": "N/A",
+        "exploitability": "N/A",
+        "scope": "N/A",
+        "confidence": "N/A"
+      },
+      "state.risk_before": "N/A",
+      "state.brs_score_before": "N/A"
+    }
+  },
+  "fallback": {
+    "attack": {
+      "path": "/api/v1/chaos/attack",
+      "input": "attack_request",
+      "output": "attack_response",
+      "checkpoint": "Blue"
+    },
+    "retest": {
+      "path": "/api/v1/chaos/retest",
+      "input": "retest_request",
+      "output": "retest_response",
+      "resume": "verify_rule_patch"
+    }
+  },
+  "config": {
+    "baseline": "../../examples/normal_user_baseline.json",
+    "main": "../../examples/main_case.json",
+    "components": "../benchmarks/demo_brs.json",
+    "role_input": "JSON.stringify(bindings)",
+    "raw_output": "loads → validate → check_role",
+    "tool_input": "payload",
+    "tool_version": "0.1.0",
+    "omit_budget_when_uncapped": true,
+    "omitted_scores": "N/A",
+    "cloud_source": "pending"
+  },
+  "trace": "append sequence, node, round, status, context IDs, digest(in), digest(out) to state.context.trace on every call and terminal event",
+  "round_snapshot": {
+    "patch_version": "state.patch_version",
+    "blue": "Blue",
+    "patch_applied": true,
+    "verification": "N/A",
+    "simulation": "N/A",
+    "exposure": "N/A",
+    "metrics": "N/A",
+    "verdict": "N/A"
+  }
+}

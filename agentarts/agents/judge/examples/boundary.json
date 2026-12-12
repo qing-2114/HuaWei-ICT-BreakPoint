@@ -1,0 +1,944 @@
+{
+  "input": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "parser": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50"
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "text": "会员88折"
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "text": "可叠加直播券"
+        },
+        {
+          "rule_id": "R4",
+          "type": "refund",
+          "text": "支持部分退货"
+        }
+      ],
+      "missing_fields": [
+        "stacking_policy",
+        "stacking_order",
+        "refund_recalculation",
+        "user_limit",
+        "budget_cap"
+      ],
+      "assumptions": [],
+      "reason": "OK"
+    },
+    "request": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    },
+    "source": "LOCAL_REAL_MCP",
+    "attack_plans": [
+      {
+        "plan_id": "refund",
+        "strategy": "partial_refund",
+        "rule_id": "R4",
+        "rule_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "preconditions": [
+          "原文未明确重算规则，按不扣回优惠的演示假设测试",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "演示假设直播券面额4000分且可叠加"
+        ],
+        "steps": [
+          "按规则顺序计算合成订单",
+          "退回凑单商品，对照重算与不重算的退款及净额"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "READY",
+        "simulate_promo_exploit": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      }
+    ],
+    "mcp_proofs": [
+      {
+        "plan_id": "refund",
+        "rule_id": "R4",
+        "source": "LOCAL_REAL_MCP",
+        "tool_version": "0.1.0",
+        "execution_status": "completed",
+        "tool": "simulate_promo_exploit",
+        "request": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "result": {
+          "valid": true,
+          "final_paid_cents": 26800,
+          "refund_cents": 10000,
+          "merchant_net_cents": 16800,
+          "merchant_profit_cents": -1200,
+          "merchant_loss_cents": 1200,
+          "exploit_gain_cents": 3300,
+          "calculation_trace": [
+            "gross=40000 cents",
+            "R1: threshold discount 5000 cents",
+            "R2: member rate 4200 cents",
+            "R3: coupon discount 4000 cents",
+            "refund: gross item price without benefit clawback, 10000 cents"
+          ],
+          "assumptions": [
+            "threshold eligibility uses pre-discount merchandise total",
+            "promotion order is threshold_off, member_rate, then coupon",
+            "rate calculations use integer half-up rounding",
+            "non-clawback refunds use the returned item's gross price",
+            "refunded item's original payment is allocated pro rata with half-up rounding"
+          ]
+        },
+        "exposure_request": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_per_order_cents": 3300
+        },
+        "exposure": {
+          "p50_loss_cents": 8253300,
+          "p95_loss_cents": 8484300,
+          "max_loss_cents": 8764800,
+          "hourly_series": [
+            {
+              "hour": 1,
+              "p50_loss_cents": 343200,
+              "p95_loss_cents": 389400,
+              "max_loss_cents": 458700
+            },
+            {
+              "hour": 2,
+              "p50_loss_cents": 686400,
+              "p95_loss_cents": 755700,
+              "max_loss_cents": 848100
+            },
+            {
+              "hour": 3,
+              "p50_loss_cents": 1032900,
+              "p95_loss_cents": 1115400,
+              "max_loss_cents": 1207800
+            },
+            {
+              "hour": 4,
+              "p50_loss_cents": 1376100,
+              "p95_loss_cents": 1471800,
+              "max_loss_cents": 1574100
+            },
+            {
+              "hour": 5,
+              "p50_loss_cents": 1719300,
+              "p95_loss_cents": 1828200,
+              "max_loss_cents": 1940400
+            },
+            {
+              "hour": 6,
+              "p50_loss_cents": 2065800,
+              "p95_loss_cents": 2181300,
+              "max_loss_cents": 2293500
+            },
+            {
+              "hour": 7,
+              "p50_loss_cents": 2409000,
+              "p95_loss_cents": 2531100,
+              "max_loss_cents": 2663100
+            },
+            {
+              "hour": 8,
+              "p50_loss_cents": 2752200,
+              "p95_loss_cents": 2884200,
+              "max_loss_cents": 3032700
+            },
+            {
+              "hour": 9,
+              "p50_loss_cents": 3098700,
+              "p95_loss_cents": 3237300,
+              "max_loss_cents": 3412200
+            },
+            {
+              "hour": 10,
+              "p50_loss_cents": 3441900,
+              "p95_loss_cents": 3587100,
+              "max_loss_cents": 3775200
+            },
+            {
+              "hour": 11,
+              "p50_loss_cents": 3785100,
+              "p95_loss_cents": 3936900,
+              "max_loss_cents": 4141500
+            },
+            {
+              "hour": 12,
+              "p50_loss_cents": 4131600,
+              "p95_loss_cents": 4290000,
+              "max_loss_cents": 4471500
+            },
+            {
+              "hour": 13,
+              "p50_loss_cents": 4474800,
+              "p95_loss_cents": 4639800,
+              "max_loss_cents": 4851000
+            },
+            {
+              "hour": 14,
+              "p50_loss_cents": 4818000,
+              "p95_loss_cents": 4996200,
+              "max_loss_cents": 5214000
+            },
+            {
+              "hour": 15,
+              "p50_loss_cents": 5157900,
+              "p95_loss_cents": 5342700,
+              "max_loss_cents": 5580300
+            },
+            {
+              "hour": 16,
+              "p50_loss_cents": 5504400,
+              "p95_loss_cents": 5692500,
+              "max_loss_cents": 5936700
+            },
+            {
+              "hour": 17,
+              "p50_loss_cents": 5850900,
+              "p95_loss_cents": 6042300,
+              "max_loss_cents": 6256800
+            },
+            {
+              "hour": 18,
+              "p50_loss_cents": 6190800,
+              "p95_loss_cents": 6392100,
+              "max_loss_cents": 6626400
+            },
+            {
+              "hour": 19,
+              "p50_loss_cents": 6534000,
+              "p95_loss_cents": 6741900,
+              "max_loss_cents": 6966300
+            },
+            {
+              "hour": 20,
+              "p50_loss_cents": 6877200,
+              "p95_loss_cents": 7091700,
+              "max_loss_cents": 7362300
+            },
+            {
+              "hour": 21,
+              "p50_loss_cents": 7223700,
+              "p95_loss_cents": 7434900,
+              "max_loss_cents": 7708800
+            },
+            {
+              "hour": 22,
+              "p50_loss_cents": 7566900,
+              "p95_loss_cents": 7784700,
+              "max_loss_cents": 8048700
+            },
+            {
+              "hour": 23,
+              "p50_loss_cents": 7906800,
+              "p95_loss_cents": 8127900,
+              "max_loss_cents": 8457900
+            },
+            {
+              "hour": 24,
+              "p50_loss_cents": 8253300,
+              "p95_loss_cents": 8484300,
+              "max_loss_cents": 8764800
+            }
+          ],
+          "simulation_parameters": {
+            "loss_per_order_cents": 3300,
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "exploit_success_rate_assumption": 0.25
+          },
+          "estimate_type": "parameterized_simulation_not_a_prediction",
+          "assumptions": [
+            "orders are distributed as evenly as possible across hours",
+            "per-order exploit probability equals 1 divided by exploit difficulty plus one",
+            "hourly exploit counts use a normal approximation to a binomial distribution"
+          ]
+        },
+        "request_digest": "5f15f07abb2bb88c06005fe396fca6eea2adfa75b2589caea8f0b51746a1f812",
+        "result_digest": "d28c6f93bf4196bcab4d3f8ce4edd39ad35949d11edaa877e45d756b36795692",
+        "exposure_request_digest": "1760f47349328d3485fa6511bbc4c341e3344ade070b308760dd4f163c49b5d7",
+        "exposure_digest": "7f976175bdcee5023a2840f9f5ce88563753e498881d29bcac2734c53ff610fb"
+      },
+      {
+        "plan_id": "refund",
+        "rule_id": "R4",
+        "source": "LOCAL_REAL_MCP",
+        "tool_version": "0.1.0",
+        "execution_status": "completed",
+        "tool": "simulate_promo_exploit",
+        "request": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "result": {
+          "valid": true,
+          "final_paid_cents": 26800,
+          "refund_cents": 10000,
+          "merchant_net_cents": 16800,
+          "merchant_profit_cents": -1200,
+          "merchant_loss_cents": 1200,
+          "exploit_gain_cents": 3300,
+          "calculation_trace": [
+            "gross=40000 cents",
+            "R1: threshold discount 5000 cents",
+            "R2: member rate 4200 cents",
+            "R3: coupon discount 4000 cents",
+            "refund: gross item price without benefit clawback, 10000 cents"
+          ],
+          "assumptions": [
+            "threshold eligibility uses pre-discount merchandise total",
+            "promotion order is threshold_off, member_rate, then coupon",
+            "rate calculations use integer half-up rounding",
+            "non-clawback refunds use the returned item's gross price",
+            "refunded item's original payment is allocated pro rata with half-up rounding"
+          ]
+        },
+        "exposure_request": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_per_order_cents": 3300
+        },
+        "exposure": {
+          "p50_loss_cents": 8253300,
+          "p95_loss_cents": 8484300,
+          "max_loss_cents": 8764800,
+          "hourly_series": [
+            {
+              "hour": 1,
+              "p50_loss_cents": 343200,
+              "p95_loss_cents": 389400,
+              "max_loss_cents": 458700
+            },
+            {
+              "hour": 2,
+              "p50_loss_cents": 686400,
+              "p95_loss_cents": 755700,
+              "max_loss_cents": 848100
+            },
+            {
+              "hour": 3,
+              "p50_loss_cents": 1032900,
+              "p95_loss_cents": 1115400,
+              "max_loss_cents": 1207800
+            },
+            {
+              "hour": 4,
+              "p50_loss_cents": 1376100,
+              "p95_loss_cents": 1471800,
+              "max_loss_cents": 1574100
+            },
+            {
+              "hour": 5,
+              "p50_loss_cents": 1719300,
+              "p95_loss_cents": 1828200,
+              "max_loss_cents": 1940400
+            },
+            {
+              "hour": 6,
+              "p50_loss_cents": 2065800,
+              "p95_loss_cents": 2181300,
+              "max_loss_cents": 2293500
+            },
+            {
+              "hour": 7,
+              "p50_loss_cents": 2409000,
+              "p95_loss_cents": 2531100,
+              "max_loss_cents": 2663100
+            },
+            {
+              "hour": 8,
+              "p50_loss_cents": 2752200,
+              "p95_loss_cents": 2884200,
+              "max_loss_cents": 3032700
+            },
+            {
+              "hour": 9,
+              "p50_loss_cents": 3098700,
+              "p95_loss_cents": 3237300,
+              "max_loss_cents": 3412200
+            },
+            {
+              "hour": 10,
+              "p50_loss_cents": 3441900,
+              "p95_loss_cents": 3587100,
+              "max_loss_cents": 3775200
+            },
+            {
+              "hour": 11,
+              "p50_loss_cents": 3785100,
+              "p95_loss_cents": 3936900,
+              "max_loss_cents": 4141500
+            },
+            {
+              "hour": 12,
+              "p50_loss_cents": 4131600,
+              "p95_loss_cents": 4290000,
+              "max_loss_cents": 4471500
+            },
+            {
+              "hour": 13,
+              "p50_loss_cents": 4474800,
+              "p95_loss_cents": 4639800,
+              "max_loss_cents": 4851000
+            },
+            {
+              "hour": 14,
+              "p50_loss_cents": 4818000,
+              "p95_loss_cents": 4996200,
+              "max_loss_cents": 5214000
+            },
+            {
+              "hour": 15,
+              "p50_loss_cents": 5157900,
+              "p95_loss_cents": 5342700,
+              "max_loss_cents": 5580300
+            },
+            {
+              "hour": 16,
+              "p50_loss_cents": 5504400,
+              "p95_loss_cents": 5692500,
+              "max_loss_cents": 5936700
+            },
+            {
+              "hour": 17,
+              "p50_loss_cents": 5850900,
+              "p95_loss_cents": 6042300,
+              "max_loss_cents": 6256800
+            },
+            {
+              "hour": 18,
+              "p50_loss_cents": 6190800,
+              "p95_loss_cents": 6392100,
+              "max_loss_cents": 6626400
+            },
+            {
+              "hour": 19,
+              "p50_loss_cents": 6534000,
+              "p95_loss_cents": 6741900,
+              "max_loss_cents": 6966300
+            },
+            {
+              "hour": 20,
+              "p50_loss_cents": 6877200,
+              "p95_loss_cents": 7091700,
+              "max_loss_cents": 7362300
+            },
+            {
+              "hour": 21,
+              "p50_loss_cents": 7223700,
+              "p95_loss_cents": 7434900,
+              "max_loss_cents": 7708800
+            },
+            {
+              "hour": 22,
+              "p50_loss_cents": 7566900,
+              "p95_loss_cents": 7784700,
+              "max_loss_cents": 8048700
+            },
+            {
+              "hour": 23,
+              "p50_loss_cents": 7906800,
+              "p95_loss_cents": 8127900,
+              "max_loss_cents": 8457900
+            },
+            {
+              "hour": 24,
+              "p50_loss_cents": 8253300,
+              "p95_loss_cents": 8484300,
+              "max_loss_cents": 8764800
+            }
+          ],
+          "simulation_parameters": {
+            "loss_per_order_cents": 3300,
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "exploit_success_rate_assumption": 0.25
+          },
+          "estimate_type": "parameterized_simulation_not_a_prediction",
+          "assumptions": [
+            "orders are distributed as evenly as possible across hours",
+            "per-order exploit probability equals 1 divided by exploit difficulty plus one",
+            "hourly exploit counts use a normal approximation to a binomial distribution"
+          ]
+        },
+        "request_digest": "5f15f07abb2bb88c06005fe396fca6eea2adfa75b2589caea8f0b51746a1f812",
+        "result_digest": "d28c6f93bf4196bcab4d3f8ce4edd39ad35949d11edaa877e45d756b36795692",
+        "exposure_request_digest": "1760f47349328d3485fa6511bbc4c341e3344ade070b308760dd4f163c49b5d7",
+        "exposure_digest": "7f976175bdcee5023a2840f9f5ce88563753e498881d29bcac2734c53ff610fb"
+      }
+    ],
+    "knowledge": [
+      {
+        "id": "B01",
+        "kb_type": "B",
+        "content": "原文与字段\n仅辅助术语核对，不作自动法律裁决。\n适用类别　项目自定义规则\n释义　rule_id 在一次解析中按原文顺序连续编号。条款 text 逐字保留。业务金额以整数分表达，比例以基点表达。业务假设与缺失字段分列，不能用演示参数填补条款。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.1 · engineering_reviewed · Parser/Judge"
+      },
+      {
+        "id": "B02",
+        "kb_type": "B",
+        "content": "优惠顺序与叠加许可\n仅辅助术语核对，不作自动法律裁决。\n适用类别　通用解释\n释义　允许组合与计算顺序是两个独立问题。先折后减、先减后折是不同的待核对顺序。即使允许叠加某券，仍需分别确认其他组合、门槛基数与计价顺序。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.1 · engineering_reviewed · Parser/Judge"
+      },
+      {
+        "id": "B03",
+        "kb_type": "B",
+        "content": "退款分摊与扣回\n仅辅助术语核对，不作自动法律裁决。\n适用类别　通用解释\n释义　按原订单实付分摊退款和按保留商品重新核算优惠是两种口径。前者需明确分摊基数与尾差归属，后者需明确门槛变化时的扣回规则。未约定时不能代选。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.1 · engineering_reviewed · Parser/Judge"
+      }
+    ],
+    "brs_components": {
+      "exposure": 80,
+      "exploitability": 60,
+      "scope": 50,
+      "confidence": 90
+    }
+  },
+  "output": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "vulnerabilities": [
+      {
+        "plan_id": "refund",
+        "rule_id": "R4",
+        "status": "verified",
+        "preconditions": [
+          "原文未明确重算规则，按不扣回优惠的演示假设测试",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "演示假设直播券面额4000分且可叠加"
+        ],
+        "steps": [
+          "按规则顺序计算合成订单",
+          "退回凑单商品，对照重算与不重算的退款及净额"
+        ],
+        "evidence": {
+          "plan_id": "refund",
+          "rule_id": "R4",
+          "source": "LOCAL_REAL_MCP",
+          "tool_version": "0.1.0",
+          "execution_status": "completed",
+          "tool": "simulate_promo_exploit",
+          "request": {
+            "currency": "CNY",
+            "items": [
+              {
+                "sku": "main",
+                "unit_price": 30000,
+                "quantity": 1,
+                "cost": 18000
+              },
+              {
+                "sku": "filler",
+                "unit_price": 10000,
+                "quantity": 1,
+                "cost": 5000
+              }
+            ],
+            "promotion_rules": [
+              {
+                "rule_id": "R1",
+                "type": "threshold_off",
+                "threshold": 30000,
+                "discount": 5000
+              },
+              {
+                "rule_id": "R2",
+                "type": "member_rate",
+                "rate_bps": 8800
+              },
+              {
+                "rule_id": "R3",
+                "type": "coupon",
+                "amount": 4000,
+                "stackable": true
+              }
+            ],
+            "exploit_action": "partial_refund",
+            "refund_sku": "filler",
+            "refund_policy": {
+              "recalculate_or_claw_back_benefit": false
+            }
+          },
+          "result": {
+            "valid": true,
+            "final_paid_cents": 26800,
+            "refund_cents": 10000,
+            "merchant_net_cents": 16800,
+            "merchant_profit_cents": -1200,
+            "merchant_loss_cents": 1200,
+            "exploit_gain_cents": 3300,
+            "calculation_trace": [
+              "gross=40000 cents",
+              "R1: threshold discount 5000 cents",
+              "R2: member rate 4200 cents",
+              "R3: coupon discount 4000 cents",
+              "refund: gross item price without benefit clawback, 10000 cents"
+            ],
+            "assumptions": [
+              "threshold eligibility uses pre-discount merchandise total",
+              "promotion order is threshold_off, member_rate, then coupon",
+              "rate calculations use integer half-up rounding",
+              "non-clawback refunds use the returned item's gross price",
+              "refunded item's original payment is allocated pro rata with half-up rounding"
+            ]
+          },
+          "exposure_request": {
+            "expected_orders": 10000,
+            "exploit_difficulty": 3,
+            "has_budget_cap": true,
+            "budget_cap_cents": 50000000,
+            "time_horizon_hours": 24,
+            "simulation_runs": 5000,
+            "random_seed": 20261212,
+            "loss_per_order_cents": 3300
+          },
+          "exposure": {
+            "p50_loss_cents": 8253300,
+            "p95_loss_cents": 8484300,
+            "max_loss_cents": 8764800,
+            "hourly_series": [
+              {
+                "hour": 1,
+                "p50_loss_cents": 343200,
+                "p95_loss_cents": 389400,
+                "max_loss_cents": 458700
+              },
+              {
+                "hour": 2,
+                "p50_loss_cents": 686400,
+                "p95_loss_cents": 755700,
+                "max_loss_cents": 848100
+              },
+              {
+                "hour": 3,
+                "p50_loss_cents": 1032900,
+                "p95_loss_cents": 1115400,
+                "max_loss_cents": 1207800
+              },
+              {
+                "hour": 4,
+                "p50_loss_cents": 1376100,
+                "p95_loss_cents": 1471800,
+                "max_loss_cents": 1574100
+              },
+              {
+                "hour": 5,
+                "p50_loss_cents": 1719300,
+                "p95_loss_cents": 1828200,
+                "max_loss_cents": 1940400
+              },
+              {
+                "hour": 6,
+                "p50_loss_cents": 2065800,
+                "p95_loss_cents": 2181300,
+                "max_loss_cents": 2293500
+              },
+              {
+                "hour": 7,
+                "p50_loss_cents": 2409000,
+                "p95_loss_cents": 2531100,
+                "max_loss_cents": 2663100
+              },
+              {
+                "hour": 8,
+                "p50_loss_cents": 2752200,
+                "p95_loss_cents": 2884200,
+                "max_loss_cents": 3032700
+              },
+              {
+                "hour": 9,
+                "p50_loss_cents": 3098700,
+                "p95_loss_cents": 3237300,
+                "max_loss_cents": 3412200
+              },
+              {
+                "hour": 10,
+                "p50_loss_cents": 3441900,
+                "p95_loss_cents": 3587100,
+                "max_loss_cents": 3775200
+              },
+              {
+                "hour": 11,
+                "p50_loss_cents": 3785100,
+                "p95_loss_cents": 3936900,
+                "max_loss_cents": 4141500
+              },
+              {
+                "hour": 12,
+                "p50_loss_cents": 4131600,
+                "p95_loss_cents": 4290000,
+                "max_loss_cents": 4471500
+              },
+              {
+                "hour": 13,
+                "p50_loss_cents": 4474800,
+                "p95_loss_cents": 4639800,
+                "max_loss_cents": 4851000
+              },
+              {
+                "hour": 14,
+                "p50_loss_cents": 4818000,
+                "p95_loss_cents": 4996200,
+                "max_loss_cents": 5214000
+              },
+              {
+                "hour": 15,
+                "p50_loss_cents": 5157900,
+                "p95_loss_cents": 5342700,
+                "max_loss_cents": 5580300
+              },
+              {
+                "hour": 16,
+                "p50_loss_cents": 5504400,
+                "p95_loss_cents": 5692500,
+                "max_loss_cents": 5936700
+              },
+              {
+                "hour": 17,
+                "p50_loss_cents": 5850900,
+                "p95_loss_cents": 6042300,
+                "max_loss_cents": 6256800
+              },
+              {
+                "hour": 18,
+                "p50_loss_cents": 6190800,
+                "p95_loss_cents": 6392100,
+                "max_loss_cents": 6626400
+              },
+              {
+                "hour": 19,
+                "p50_loss_cents": 6534000,
+                "p95_loss_cents": 6741900,
+                "max_loss_cents": 6966300
+              },
+              {
+                "hour": 20,
+                "p50_loss_cents": 6877200,
+                "p95_loss_cents": 7091700,
+                "max_loss_cents": 7362300
+              },
+              {
+                "hour": 21,
+                "p50_loss_cents": 7223700,
+                "p95_loss_cents": 7434900,
+                "max_loss_cents": 7708800
+              },
+              {
+                "hour": 22,
+                "p50_loss_cents": 7566900,
+                "p95_loss_cents": 7784700,
+                "max_loss_cents": 8048700
+              },
+              {
+                "hour": 23,
+                "p50_loss_cents": 7906800,
+                "p95_loss_cents": 8127900,
+                "max_loss_cents": 8457900
+              },
+              {
+                "hour": 24,
+                "p50_loss_cents": 8253300,
+                "p95_loss_cents": 8484300,
+                "max_loss_cents": 8764800
+              }
+            ],
+            "simulation_parameters": {
+              "loss_per_order_cents": 3300,
+              "expected_orders": 10000,
+              "exploit_difficulty": 3,
+              "has_budget_cap": true,
+              "budget_cap_cents": 50000000,
+              "time_horizon_hours": 24,
+              "simulation_runs": 5000,
+              "random_seed": 20261212,
+              "exploit_success_rate_assumption": 0.25
+            },
+            "estimate_type": "parameterized_simulation_not_a_prediction",
+            "assumptions": [
+              "orders are distributed as evenly as possible across hours",
+              "per-order exploit probability equals 1 divided by exploit difficulty plus one",
+              "hourly exploit counts use a normal approximation to a binomial distribution"
+            ]
+          },
+          "request_digest": "5f15f07abb2bb88c06005fe396fca6eea2adfa75b2589caea8f0b51746a1f812",
+          "result_digest": "d28c6f93bf4196bcab4d3f8ce4edd39ad35949d11edaa877e45d756b36795692",
+          "exposure_request_digest": "1760f47349328d3485fa6511bbc4c341e3344ade070b308760dd4f163c49b5d7",
+          "exposure_digest": "7f976175bdcee5023a2840f9f5ce88563753e498881d29bcac2734c53ff610fb"
+        }
+      }
+    ],
+    "candidates": [],
+    "conflicts": [],
+    "brs_components": {
+      "exposure": 80,
+      "exploitability": 60,
+      "scope": 50,
+      "confidence": 90
+    },
+    "brs_score_before": 71.0
+  }
+}

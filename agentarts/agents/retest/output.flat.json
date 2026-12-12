@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "retest_output",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "decision",
+    "reason",
+    "exposure_reduction_bps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "decision": {
+      "enum": [
+        "passed",
+        "retry",
+        "needs_review"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "OK",
+        "RESIDUAL_RISK",
+        "MAX_RETRY_EXCEEDED",
+        "UX_REGRESSION_FAILED"
+      ]
+    },
+    "exposure_reduction_bps": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": -10000000000000000000,
+          "maximum": 10000
+        },
+        {
+          "const": "N/A"
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "decision": {
+          "const": "passed"
+        },
+        "reason": {
+          "const": "OK"
+        }
+      }
+    },
+    {
+      "properties": {
+        "decision": {
+          "const": "retry"
+        },
+        "reason": {
+          "const": "RESIDUAL_RISK"
+        }
+      }
+    },
+    {
+      "properties": {
+        "decision": {
+          "const": "needs_review"
+        },
+        "reason": {
+          "enum": [
+            "MAX_RETRY_EXCEEDED",
+            "UX_REGRESSION_FAILED"
+          ]
+        }
+      }
+    }
+  ]
+}

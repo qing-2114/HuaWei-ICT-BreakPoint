@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "red_input",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "request",
+    "parser",
+    "knowledge"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "request": {
+      "type": "object",
+      "required": [
+        "scenario_type",
+        "raw_rule_text",
+        "business_params",
+        "random_seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_type": {
+          "const": "ecommerce_promo"
+        },
+        "raw_rule_text": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "business_params": {
+          "type": "object",
+          "required": [
+            "average_order_value_cents",
+            "cost_ratio_bps",
+            "expected_orders",
+            "budget_cap_cents"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "average_order_value_cents": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999990000
+            },
+            "cost_ratio_bps": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "expected_orders": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "budget_cap_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000000
+            }
+          }
+        },
+        "random_seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      }
+    },
+    "parser": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "parsed_rules",
+        "missing_fields",
+        "assumptions",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "rule_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^v[1-9][0-9]*$"
+        },
+        "parsed_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rule_id",
+              "type",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rule_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8,
+                "pattern": "^R[1-9][0-9]*$"
+              },
+              "type": {
+                "enum": [
+                  "threshold_off",
+                  "member_rate",
+                  "coupon",
+                  "refund",
+                  "limit",
+                  "budget",
+                  "other"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stacking_policy",
+              "stacking_order",
+              "refund_recalculation",
+              "user_limit",
+              "budget_cap",
+              "unknown"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "reason": {
+          "enum": [
+            "OK",
+            "NO_PROMO_RULE"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "reason": {
+            "const": "OK"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "parsed_rules": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "parsed_rules": {
+            "const": []
+          },
+          "missing_fields": {
+            "const": []
+          },
+          "assumptions": {
+            "const": []
+          }
+        }
+      }
+    },
+    "knowledge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kb_type",
+          "content"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^A[-_A-Za-z0-9]+$"
+          },
+          "kb_type": {
+            "const": "A"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S"
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 20,
+      "uniqueItems": true
+    }
+  }
+}

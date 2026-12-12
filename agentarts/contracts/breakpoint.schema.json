@@ -1,0 +1,3816 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BreakPoint · AgentArts local integration v2",
+  "$ref": "#/$defs/workflow_input",
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8,
+      "pattern": "^R[1-9][0-9]*$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "money_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000000000
+    },
+    "ratio_bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "error_code": {
+      "enum": [
+        "NO_PROMO_RULE",
+        "MCP_NOT_CONNECTED",
+        "MCP_TIMEOUT",
+        "MCP_AUTH_ERROR",
+        "INVALID_MCP_RESPONSE",
+        "INVALID_AGENT_OUTPUT",
+        "MAX_RETRY_EXCEEDED",
+        "UX_REGRESSION_FAILED",
+        "INVALID_INPUT",
+        "UNVERIFIED_RISK",
+        "EVIDENCE_CONFLICT",
+        "AGENT_TIMEOUT",
+        "NODE_FAILED"
+      ]
+    },
+    "disclaimer": {
+      "const": "基于输入参数的模拟估算，不构成真实损失预测。"
+    },
+    "business_params": {
+      "type": "object",
+      "required": [
+        "average_order_value_cents",
+        "cost_ratio_bps",
+        "expected_orders",
+        "budget_cap_cents"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "average_order_value_cents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999990000
+        },
+        "cost_ratio_bps": {
+          "$ref": "#/$defs/ratio_bps"
+        },
+        "expected_orders": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "budget_cap_cents": {
+          "$ref": "#/$defs/money_cents"
+        }
+      }
+    },
+    "attack_request": {
+      "type": "object",
+      "required": [
+        "scenario_type",
+        "raw_rule_text",
+        "business_params",
+        "random_seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_type": {
+          "const": "ecommerce_promo"
+        },
+        "raw_rule_text": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "business_params": {
+          "$ref": "#/$defs/business_params"
+        },
+        "random_seed": {
+          "$ref": "#/$defs/seed"
+        }
+      }
+    },
+    "retest_request": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "original_rule_version",
+        "patches",
+        "random_seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "original_rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "patches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target_rule_id",
+              "after_text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "target_rule_id": {
+                "$ref": "#/$defs/rule_id"
+              },
+              "after_text": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "random_seed": {
+          "$ref": "#/$defs/seed"
+        }
+      }
+    },
+    "workflow_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "request"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "request": {
+          "$ref": "#/$defs/attack_request"
+        }
+      }
+    },
+    "parser_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "request",
+        "knowledge"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "request": {
+          "$ref": "#/$defs/attack_request"
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kb_type",
+              "content"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^B[-_A-Za-z0-9]+$"
+              },
+              "kb_type": {
+                "const": "B"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "type": {
+          "enum": [
+            "threshold_off",
+            "member_rate",
+            "coupon",
+            "refund",
+            "limit",
+            "budget",
+            "other"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "parser_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "parsed_rules",
+        "missing_fields",
+        "assumptions",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "parsed_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stacking_policy",
+              "stacking_order",
+              "refund_recalculation",
+              "user_limit",
+              "budget_cap",
+              "unknown"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "reason": {
+          "enum": [
+            "OK",
+            "NO_PROMO_RULE"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "reason": {
+            "const": "OK"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "parsed_rules": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "parsed_rules": {
+            "const": []
+          },
+          "missing_fields": {
+            "const": []
+          },
+          "assumptions": {
+            "const": []
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "sku",
+        "unit_price",
+        "quantity",
+        "cost"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+        },
+        "unit_price": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "cost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        }
+      }
+    },
+    "promotion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "rule_id",
+            "type",
+            "threshold",
+            "discount"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule_id": {
+              "$ref": "#/$defs/rule_id"
+            },
+            "type": {
+              "const": "threshold_off"
+            },
+            "threshold": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            },
+            "discount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule_id",
+            "type",
+            "rate_bps"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule_id": {
+              "$ref": "#/$defs/rule_id"
+            },
+            "type": {
+              "const": "member_rate"
+            },
+            "rate_bps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule_id",
+            "type",
+            "amount",
+            "stackable"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule_id": {
+              "$ref": "#/$defs/rule_id"
+            },
+            "type": {
+              "const": "coupon"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            },
+            "stackable": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "simulate_promo_exploit_input": {
+      "type": "object",
+      "required": [
+        "currency",
+        "items",
+        "promotion_rules",
+        "exploit_action",
+        "refund_sku",
+        "refund_policy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "const": "CNY"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "promotion_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/promotion"
+          },
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "exploit_action": {
+          "const": "partial_refund"
+        },
+        "refund_sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+        },
+        "refund_policy": {
+          "type": "object",
+          "required": [
+            "recalculate_or_claw_back_benefit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "recalculate_or_claw_back_benefit": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "simulate_promo_exploit_output": {
+      "type": "object",
+      "required": [
+        "valid",
+        "final_paid_cents",
+        "refund_cents",
+        "merchant_net_cents",
+        "merchant_profit_cents",
+        "merchant_loss_cents",
+        "exploit_gain_cents",
+        "calculation_trace",
+        "assumptions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "final_paid_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "refund_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "merchant_net_cents": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "merchant_profit_cents": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "merchant_loss_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "exploit_gain_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "calculation_trace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      }
+    },
+    "estimate_financial_exposure_input": {
+      "type": "object",
+      "required": [
+        "loss_per_order_cents",
+        "expected_orders",
+        "exploit_difficulty",
+        "has_budget_cap",
+        "time_horizon_hours",
+        "simulation_runs",
+        "random_seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "loss_per_order_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "expected_orders": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "exploit_difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "has_budget_cap": {
+          "type": "boolean"
+        },
+        "budget_cap_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "time_horizon_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        "simulation_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "random_seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      },
+      "if": {
+        "properties": {
+          "has_budget_cap": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "budget_cap_cents"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "budget_cap_cents"
+          ]
+        }
+      }
+    },
+    "curve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "hour",
+          "loss_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "loss_cents": {
+            "$ref": "#/$defs/money_cents"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 8760
+    },
+    "estimate_financial_exposure_output": {
+      "type": "object",
+      "required": [
+        "p50_loss_cents",
+        "p95_loss_cents",
+        "max_loss_cents",
+        "hourly_series",
+        "simulation_parameters",
+        "estimate_type",
+        "assumptions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "p50_loss_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "p95_loss_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "max_loss_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "hourly_series": {
+          "$ref": "#/$defs/hourly_series"
+        },
+        "simulation_parameters": {
+          "$ref": "#/$defs/simulation_parameters"
+        },
+        "estimate_type": {
+          "const": "parameterized_simulation_not_a_prediction"
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "rule_id",
+        "preconditions",
+        "steps",
+        "rule_ids",
+        "strategy",
+        "status",
+        "simulate_promo_exploit",
+        "estimate_financial_exposure",
+        "missing_evidence_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 2,
+          "maxItems": 32
+        },
+        "rule_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule_id"
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "strategy": {
+          "enum": [
+            "stacking",
+            "partial_refund",
+            "limit",
+            "budget",
+            "boundary"
+          ]
+        },
+        "status": {
+          "const": "unverified"
+        },
+        "simulate_promo_exploit": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/simulate_promo_exploit_input"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "estimate_financial_exposure": {
+          "$ref": "#/$defs/plan_scale"
+        },
+        "missing_evidence_code": {
+          "enum": [
+            "READY",
+            "USER_HISTORY",
+            "BUDGET_USAGE",
+            "UNSUPPORTED_ACTION",
+            "REFUND_UNSPECIFIED",
+            "UNSUPPORTED_ORDER",
+            "ZERO_PRICE"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "missing_evidence_code": {
+            "const": "READY"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "simulate_promo_exploit": {
+            "$ref": "#/$defs/simulate_promo_exploit_input"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "simulate_promo_exploit": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "source",
+        "tool_version",
+        "tool",
+        "result",
+        "exposure",
+        "rule_id",
+        "request",
+        "exposure_request",
+        "execution_status",
+        "request_digest",
+        "exposure_request_digest",
+        "result_digest",
+        "exposure_digest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "tool_version": {
+          "const": "0.1.0"
+        },
+        "tool": {
+          "const": "simulate_promo_exploit"
+        },
+        "result": {
+          "$ref": "#/$defs/simulate_promo_exploit_output",
+          "properties": {
+            "valid": {
+              "const": true
+            }
+          }
+        },
+        "exposure": {
+          "$ref": "#/$defs/estimate_financial_exposure_output"
+        },
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "request": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "exposure_request": {
+          "$ref": "#/$defs/estimate_financial_exposure_input"
+        },
+        "execution_status": {
+          "const": "completed"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "exposure_request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "result_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "exposure_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "vulnerability": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "rule_id",
+        "preconditions",
+        "steps",
+        "status",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 2,
+          "maxItems": 32
+        },
+        "status": {
+          "const": "verified"
+        },
+        "evidence": {
+          "$ref": "#/$defs/proof"
+        }
+      }
+    },
+    "patch": {
+      "type": "object",
+      "required": [
+        "target_rule_id",
+        "before_text",
+        "after_text",
+        "mechanism",
+        "business_impact",
+        "plan_id",
+        "operation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target_rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "before_text": {
+          "$ref": "#/$defs/text"
+        },
+        "after_text": {
+          "$ref": "#/$defs/text"
+        },
+        "mechanism": {
+          "$ref": "#/$defs/text"
+        },
+        "business_impact": {
+          "$ref": "#/$defs/text"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "operation": {
+          "enum": [
+            "recalculate_refund",
+            "reconcile_cumulative_refund"
+          ]
+        }
+      }
+    },
+    "normal": {
+      "$ref": "#/$defs/normal_draft"
+    },
+    "verify_rule_patch_input": {
+      "type": "object",
+      "required": [
+        "attack_before",
+        "attack_after",
+        "normal_user_scenarios"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "attack_before": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "attack_after": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "normal_user_scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "before": {
+                "$ref": "#/$defs/simulate_promo_exploit_input"
+              },
+              "after": {
+                "$ref": "#/$defs/simulate_promo_exploit_input"
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "ux_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "verify_rule_patch_output": {
+      "type": "object",
+      "required": [
+        "patch_effective",
+        "retest_passed",
+        "ux_threshold",
+        "post_patch_loss_cents",
+        "remaining_attack_paths",
+        "normal_user_scenarios_total",
+        "normal_user_scenarios_preserved",
+        "ux_preservation_score",
+        "calculation_trace"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "patch_effective": {
+          "type": "boolean"
+        },
+        "retest_passed": {
+          "type": "boolean"
+        },
+        "ux_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "post_patch_loss_cents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "remaining_attack_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(?!\\s)(?:.*\\S)?(?![\\s\\S])"
+          },
+          "minItems": 0,
+          "maxItems": 1,
+          "uniqueItems": true
+        },
+        "normal_user_scenarios_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "normal_user_scenarios_preserved": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ux_preservation_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "calculation_trace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "if": {
+        "properties": {
+          "retest_passed": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "patch_effective": {
+            "const": true
+          },
+          "post_patch_loss_cents": {
+            "const": 0
+          },
+          "remaining_attack_paths": {
+            "const": []
+          }
+        }
+      },
+      "else": {}
+    },
+    "red_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "request",
+        "parser",
+        "knowledge"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "request": {
+          "$ref": "#/$defs/attack_request"
+        },
+        "parser": {
+          "$ref": "#/$defs/parser_output"
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kb_type",
+              "content"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^A[-_A-Za-z0-9]+$"
+              },
+              "kb_type": {
+                "const": "A"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true
+        }
+      }
+    },
+    "red_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "attack_plans"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "attack_plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      }
+    },
+    "brs_components": {
+      "type": "object",
+      "required": [
+        "exposure",
+        "exploitability",
+        "scope",
+        "confidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "exposure": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exploitability": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "confidence": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        }
+      }
+    },
+    "judge_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "parser",
+        "attack_plans",
+        "mcp_proofs",
+        "knowledge",
+        "brs_components",
+        "request",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "parser": {
+          "$ref": "#/$defs/parser_output"
+        },
+        "attack_plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "mcp_proofs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proof"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kb_type",
+              "content"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^B[-_A-Za-z0-9]+$"
+              },
+              "kb_type": {
+                "const": "B"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "brs_components": {
+          "$ref": "#/$defs/brs_components"
+        },
+        "request": {
+          "$ref": "#/$defs/attack_request"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "judge_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "candidates",
+        "vulnerabilities",
+        "conflicts",
+        "brs_components",
+        "brs_score_before"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vulnerability"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "brs_components": {
+          "$ref": "#/$defs/brs_components"
+        },
+        "brs_score_before": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        }
+      }
+    },
+    "blue_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "parser",
+        "vulnerabilities",
+        "candidates",
+        "knowledge",
+        "retry_count",
+        "previous_patches",
+        "remaining_attack_paths"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "parser": {
+          "$ref": "#/$defs/parser_output"
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vulnerability"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kb_type",
+              "content"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^C[-_A-Za-z0-9]+$"
+              },
+              "kb_type": {
+                "const": "C"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "previous_patches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/patch"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "remaining_attack_paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      }
+    },
+    "blue_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "blue_patches",
+        "investigation_suggestions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "blue_patches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/patch"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "investigation_suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/suggestion"
+          },
+          "maxItems": 32
+        }
+      }
+    },
+    "reduction": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": -10000000000000000000,
+          "maximum": 10000
+        },
+        {
+          "const": "N/A"
+        }
+      ]
+    },
+    "retest_input": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "retry_count",
+        "patch_version",
+        "max_loss_before_cents",
+        "verification",
+        "max_loss_after_cents",
+        "attack_after"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "patch_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "max_loss_before_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "verification": {
+          "$ref": "#/$defs/verify_rule_patch_output"
+        },
+        "max_loss_after_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "attack_after": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        }
+      }
+    },
+    "retest_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "decision",
+        "reason",
+        "exposure_reduction_bps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "decision": {
+          "enum": [
+            "passed",
+            "retry",
+            "needs_review"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "OK",
+            "RESIDUAL_RISK",
+            "MAX_RETRY_EXCEEDED",
+            "UX_REGRESSION_FAILED"
+          ]
+        },
+        "exposure_reduction_bps": {
+          "$ref": "#/$defs/reduction"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "decision": {
+              "const": "passed"
+            },
+            "reason": {
+              "const": "OK"
+            }
+          }
+        },
+        {
+          "properties": {
+            "decision": {
+              "const": "retry"
+            },
+            "reason": {
+              "const": "RESIDUAL_RISK"
+            }
+          }
+        },
+        {
+          "properties": {
+            "decision": {
+              "const": "needs_review"
+            },
+            "reason": {
+              "enum": [
+                "MAX_RETRY_EXCEEDED",
+                "UX_REGRESSION_FAILED"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "trace_event": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "node",
+        "round",
+        "sequence",
+        "status",
+        "input_digest",
+        "output_digest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "node": {
+          "$ref": "#/$defs/key"
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "failed",
+            "needs_review"
+          ]
+        },
+        "input_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "output_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "attack_response": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "source",
+        "status",
+        "error",
+        "random_seed",
+        "disclaimer",
+        "simulation_params",
+        "trace_ref",
+        "parsed_rules",
+        "missing_fields",
+        "assumptions",
+        "candidates",
+        "vulnerabilities",
+        "conflicts",
+        "brs_components",
+        "brs_score_before",
+        "blue_patches",
+        "investigation_suggestions",
+        "max_loss_before_cents",
+        "hourly_loss_curve_before",
+        "risk_before",
+        "simulations",
+        "request_snapshot",
+        "brs_basis",
+        "business_params",
+        "attack_plans"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "needs_review"
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/error_code"
+                },
+                "message": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "random_seed": {
+          "$ref": "#/$defs/seed"
+        },
+        "disclaimer": {
+          "$ref": "#/$defs/disclaimer"
+        },
+        "simulation_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/estimate_financial_exposure_input"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "trace_ref": {
+          "$ref": "#/$defs/text"
+        },
+        "parsed_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stacking_policy",
+              "stacking_order",
+              "refund_recalculation",
+              "user_limit",
+              "budget_cap",
+              "unknown"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vulnerability"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "brs_components": {
+          "$ref": "#/$defs/brs_components"
+        },
+        "brs_score_before": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "blue_patches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/patch"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "investigation_suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/suggestion"
+          },
+          "maxItems": 32
+        },
+        "max_loss_before_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "hourly_loss_curve_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/curve"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "risk_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/calculate_risk_metrics_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "simulations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/simulation_record"
+          },
+          "maxItems": 32
+        },
+        "request_snapshot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/attack_request"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_basis": {
+          "enum": [
+            "N/A",
+            "demo",
+            "provided"
+          ]
+        },
+        "business_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/business_params"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "attack_plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "vulnerabilities": {
+                "minItems": 1
+              },
+              "blue_patches": {
+                "minItems": 1
+              },
+              "conflicts": {
+                "const": []
+              },
+              "candidates": {
+                "const": []
+              },
+              "simulation_params": {
+                "$ref": "#/$defs/estimate_financial_exposure_input"
+              },
+              "max_loss_before_cents": {
+                "$ref": "#/$defs/money_cents"
+              },
+              "hourly_loss_curve_before": {
+                "$ref": "#/$defs/curve"
+              },
+              "attack_plans": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "retest_response": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "source",
+        "status",
+        "error",
+        "random_seed",
+        "disclaimer",
+        "simulation_params",
+        "trace_ref",
+        "patch_version",
+        "brs_score_after",
+        "max_loss_after_cents",
+        "exposure_reduction_bps",
+        "ux_preservation_score",
+        "remaining_vulnerabilities",
+        "retest_status",
+        "retest_summary",
+        "retry_count",
+        "verification",
+        "risk_before",
+        "simulations",
+        "request_snapshot",
+        "brs_basis",
+        "business_params",
+        "parsed_rules",
+        "assumptions",
+        "missing_fields",
+        "attack_plans",
+        "candidates",
+        "vulnerabilities",
+        "conflicts",
+        "brs_components",
+        "brs_score_before",
+        "blue_patches",
+        "investigation_suggestions",
+        "max_loss_before_cents",
+        "hourly_loss_curve_before",
+        "rounds",
+        "baseline_digest",
+        "exposure_reduction_rate",
+        "hourly_loss_curve_after"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "needs_review"
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/error_code"
+                },
+                "message": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "random_seed": {
+          "$ref": "#/$defs/seed"
+        },
+        "disclaimer": {
+          "$ref": "#/$defs/disclaimer"
+        },
+        "simulation_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/estimate_financial_exposure_input"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "trace_ref": {
+          "$ref": "#/$defs/text"
+        },
+        "patch_version": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule_version"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_score_after": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "max_loss_after_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exposure_reduction_bps": {
+          "$ref": "#/$defs/reduction"
+        },
+        "ux_preservation_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "remaining_vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "retest_status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run"
+          ]
+        },
+        "retest_summary": {
+          "$ref": "#/$defs/text"
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "verification": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/verify_rule_patch_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "risk_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/calculate_risk_metrics_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "simulations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/simulation_record"
+          },
+          "maxItems": 32
+        },
+        "request_snapshot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/attack_request"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_basis": {
+          "enum": [
+            "N/A",
+            "demo",
+            "provided"
+          ]
+        },
+        "business_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/business_params"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "parsed_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stacking_policy",
+              "stacking_order",
+              "refund_recalculation",
+              "user_limit",
+              "budget_cap",
+              "unknown"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "attack_plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vulnerability"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "brs_components": {
+          "$ref": "#/$defs/brs_components"
+        },
+        "brs_score_before": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "blue_patches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/patch"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "investigation_suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/suggestion"
+          },
+          "maxItems": 32
+        },
+        "max_loss_before_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "hourly_loss_curve_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/curve"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "rounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/round_snapshot"
+          },
+          "maxItems": 2
+        },
+        "baseline_digest": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exposure_reduction_rate": {
+          "oneOf": [
+            {
+              "type": "number",
+              "maximum": 1
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "hourly_loss_curve_after": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/curve"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "retest_status": {
+                "const": "passed"
+              },
+              "ux_preservation_score": {
+                "type": "number",
+                "minimum": 0.8,
+                "maximum": 1
+              },
+              "remaining_vulnerabilities": {
+                "const": []
+              },
+              "retry_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "patch_version": {
+                "$ref": "#/$defs/rule_version"
+              },
+              "max_loss_after_cents": {
+                "$ref": "#/$defs/money_cents"
+              },
+              "verification": {
+                "$ref": "#/$defs/verify_rule_patch_output",
+                "properties": {
+                  "patch_effective": {
+                    "const": true
+                  },
+                  "remaining_attack_paths": {
+                    "const": []
+                  },
+                  "ux_preservation_score": {
+                    "type": "number",
+                    "minimum": 0.8,
+                    "maximum": 1
+                  },
+                  "retest_passed": {
+                    "const": true
+                  }
+                }
+              },
+              "rounds": {
+                "minItems": 1
+              },
+              "baseline_digest": {
+                "$ref": "#/$defs/digest"
+              },
+              "hourly_loss_curve_after": {
+                "$ref": "#/$defs/curve"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "retest_status": {
+                "enum": [
+                  "not_run",
+                  "failed"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "simulation_params": {
+                "$ref": "#/$defs/estimate_financial_exposure_input"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "workflow_output": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "source",
+        "status",
+        "error",
+        "random_seed",
+        "disclaimer",
+        "simulation_params",
+        "trace_ref",
+        "parsed_rules",
+        "missing_fields",
+        "assumptions",
+        "candidates",
+        "vulnerabilities",
+        "conflicts",
+        "brs_components",
+        "brs_score_before",
+        "blue_patches",
+        "investigation_suggestions",
+        "max_loss_before_cents",
+        "hourly_loss_curve_before",
+        "patch_version",
+        "brs_score_after",
+        "max_loss_after_cents",
+        "exposure_reduction_bps",
+        "ux_preservation_score",
+        "remaining_vulnerabilities",
+        "retest_status",
+        "retest_summary",
+        "retry_count",
+        "verification",
+        "trace",
+        "business_params",
+        "attack_plans",
+        "risk_before",
+        "simulations",
+        "rounds",
+        "baseline_digest",
+        "request_snapshot",
+        "brs_basis",
+        "hourly_loss_curve_after",
+        "exposure_reduction_rate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "needs_review"
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/error_code"
+                },
+                "message": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "random_seed": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/seed"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "disclaimer": {
+          "$ref": "#/$defs/disclaimer"
+        },
+        "simulation_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/estimate_financial_exposure_input"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "trace_ref": {
+          "$ref": "#/$defs/text"
+        },
+        "parsed_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stacking_policy",
+              "stacking_order",
+              "refund_recalculation",
+              "user_limit",
+              "budget_cap",
+              "unknown"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vulnerability"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "brs_components": {
+          "$ref": "#/$defs/brs_components"
+        },
+        "brs_score_before": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "blue_patches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/patch"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "investigation_suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/suggestion"
+          },
+          "maxItems": 32
+        },
+        "max_loss_before_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "hourly_loss_curve_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/curve"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "patch_version": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule_version"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_score_after": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "max_loss_after_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exposure_reduction_bps": {
+          "$ref": "#/$defs/reduction"
+        },
+        "ux_preservation_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "remaining_vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "retest_status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run"
+          ]
+        },
+        "retest_summary": {
+          "$ref": "#/$defs/text"
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "verification": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/verify_rule_patch_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "trace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trace_event"
+          },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "business_params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/business_params"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "attack_plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "risk_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/calculate_risk_metrics_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "simulations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/simulation_record"
+          },
+          "maxItems": 32
+        },
+        "rounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/round_snapshot"
+          },
+          "maxItems": 2
+        },
+        "baseline_digest": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "request_snapshot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/attack_request"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_basis": {
+          "enum": [
+            "N/A",
+            "demo",
+            "provided"
+          ]
+        },
+        "hourly_loss_curve_after": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/curve"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exposure_reduction_rate": {
+          "oneOf": [
+            {
+              "type": "number",
+              "maximum": 1
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "retest_status": {
+                "const": "passed"
+              },
+              "ux_preservation_score": {
+                "type": "number",
+                "minimum": 0.8,
+                "maximum": 1
+              },
+              "remaining_vulnerabilities": {
+                "const": []
+              },
+              "retry_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "patch_version": {
+                "$ref": "#/$defs/rule_version"
+              },
+              "max_loss_after_cents": {
+                "$ref": "#/$defs/money_cents"
+              },
+              "verification": {
+                "$ref": "#/$defs/verify_rule_patch_output",
+                "properties": {
+                  "patch_effective": {
+                    "const": true
+                  },
+                  "remaining_attack_paths": {
+                    "const": []
+                  },
+                  "ux_preservation_score": {
+                    "type": "number",
+                    "minimum": 0.8,
+                    "maximum": 1
+                  },
+                  "retest_passed": {
+                    "const": true
+                  }
+                }
+              },
+              "rounds": {
+                "minItems": 1
+              },
+              "baseline_digest": {
+                "$ref": "#/$defs/digest"
+              },
+              "hourly_loss_curve_after": {
+                "$ref": "#/$defs/curve"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "retest_status": {
+                "enum": [
+                  "not_run",
+                  "failed"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "vulnerabilities": {
+                "minItems": 1
+              },
+              "blue_patches": {
+                "minItems": 1
+              },
+              "conflicts": {
+                "const": []
+              },
+              "candidates": {
+                "const": []
+              },
+              "simulation_params": {
+                "$ref": "#/$defs/estimate_financial_exposure_input"
+              },
+              "max_loss_before_cents": {
+                "$ref": "#/$defs/money_cents"
+              },
+              "hourly_loss_curve_before": {
+                "$ref": "#/$defs/curve"
+              },
+              "attack_plans": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "const": "INVALID_INPUT"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "random_seed": {
+                "$ref": "#/$defs/seed"
+              },
+              "business_params": {
+                "$ref": "#/$defs/business_params"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "plan_scale": {
+      "type": "object",
+      "required": [
+        "loss_source",
+        "expected_orders",
+        "exploit_difficulty",
+        "has_budget_cap",
+        "time_horizon_hours",
+        "simulation_runs",
+        "random_seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "loss_source": {
+          "const": "exploit_gain_cents"
+        },
+        "expected_orders": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "exploit_difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "has_budget_cap": {
+          "type": "boolean"
+        },
+        "budget_cap_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "time_horizon_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        "simulation_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "random_seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      },
+      "if": {
+        "properties": {
+          "has_budget_cap": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "budget_cap_cents"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "budget_cap_cents"
+          ]
+        }
+      }
+    },
+    "simulation_parameters": {
+      "type": "object",
+      "required": [
+        "expected_orders",
+        "exploit_difficulty",
+        "has_budget_cap",
+        "budget_cap_cents",
+        "time_horizon_hours",
+        "simulation_runs",
+        "random_seed",
+        "loss_per_order_cents",
+        "exploit_success_rate_assumption"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "expected_orders": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "exploit_difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "has_budget_cap": {
+          "type": "boolean"
+        },
+        "budget_cap_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "time_horizon_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        "simulation_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "random_seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "loss_per_order_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "exploit_success_rate_assumption": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "has_budget_cap": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budget_cap_cents": {
+            "$ref": "#/$defs/money_cents"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "budget_cap_cents": {
+            "const": null
+          }
+        }
+      }
+    },
+    "hourly_series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "hour",
+          "p50_loss_cents",
+          "p95_loss_cents",
+          "max_loss_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "p50_loss_cents": {
+            "$ref": "#/$defs/money_cents"
+          },
+          "p95_loss_cents": {
+            "$ref": "#/$defs/money_cents"
+          },
+          "max_loss_cents": {
+            "$ref": "#/$defs/money_cents"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 8760
+    },
+    "normal_approved": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "before",
+        "after",
+        "expected"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "before": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "after": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "expected": {
+          "type": "object",
+          "required": [
+            "before_paid_cents",
+            "before_refund_cents",
+            "after_paid_cents",
+            "after_refund_cents",
+            "preserved"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "before_paid_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "before_refund_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "after_paid_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "after_refund_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "preserved": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "normal_user_baseline": {
+      "type": "object",
+      "required": [
+        "ux_threshold",
+        "threshold_is_mvp_policy_not_industry_standard",
+        "scenarios"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ux_threshold": {
+          "const": 0.8
+        },
+        "threshold_is_mvp_policy_not_industry_standard": {
+          "const": true
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/normal_approved"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        }
+      }
+    },
+    "calculate_risk_metrics_input": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "financial_exposure_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "exploitability_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "impact_scope_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "evidence_confidence_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "loss_before_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "loss_after_cents": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/money_cents"
+            },
+            {
+              "const": null
+            }
+          ]
+        }
+      },
+      "if": {
+        "required": [
+          "loss_before_cents"
+        ],
+        "properties": {
+          "loss_before_cents": {
+            "$ref": "#/$defs/money_cents"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "loss_after_cents"
+        ],
+        "properties": {
+          "loss_after_cents": {
+            "$ref": "#/$defs/money_cents"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "loss_after_cents": {
+            "const": null
+          }
+        }
+      }
+    },
+    "calculate_risk_metrics_output": {
+      "type": "object",
+      "required": [
+        "brs_score",
+        "brs_components",
+        "brs_weights",
+        "exposure_reduction_rate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "brs_score": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "brs_components": {
+          "type": "object",
+          "required": [
+            "financial_exposure_score",
+            "exploitability_score",
+            "impact_scope_score",
+            "evidence_confidence_score"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "financial_exposure_score": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "const": "N/A"
+                }
+              ]
+            },
+            "exploitability_score": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "const": "N/A"
+                }
+              ]
+            },
+            "impact_scope_score": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "const": "N/A"
+                }
+              ]
+            },
+            "evidence_confidence_score": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "const": "N/A"
+                }
+              ]
+            }
+          }
+        },
+        "brs_weights": {
+          "type": "object",
+          "required": [
+            "financial_exposure_score",
+            "exploitability_score",
+            "impact_scope_score",
+            "evidence_confidence_score"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "financial_exposure_score": {
+              "const": 0.35
+            },
+            "exploitability_score": {
+              "const": 0.25
+            },
+            "impact_scope_score": {
+              "const": 0.2
+            },
+            "evidence_confidence_score": {
+              "const": 0.2
+            }
+          }
+        },
+        "exposure_reduction_rate": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": -1000000000000000,
+              "maximum": 1
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        }
+      }
+    },
+    "main_case": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "rule_version",
+        "calculation",
+        "exposure"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "calculation": {
+          "$ref": "#/$defs/simulate_promo_exploit_input"
+        },
+        "exposure": {
+          "$ref": "#/$defs/estimate_financial_exposure_input"
+        }
+      }
+    },
+    "retest_case": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "original_rule_version",
+        "patched_rule_version",
+        "verification"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/key"
+        },
+        "original_rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "patched_rule_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "verification": {
+          "$ref": "#/$defs/verify_rule_patch_input"
+        }
+      }
+    },
+    "source": {
+      "enum": [
+        "LOCAL_REAL_MCP",
+        "LOCAL_TEST_HARNESS_ONLY"
+      ]
+    },
+    "normal_draft": {
+      "type": "object",
+      "required": [
+        "case_id",
+        "subtotal_cents",
+        "returned_cents",
+        "member",
+        "coupon",
+        "expected",
+        "basis"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "$ref": "#/$defs/key"
+        },
+        "subtotal_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "returned_cents": {
+          "$ref": "#/$defs/money_cents"
+        },
+        "member": {
+          "type": "boolean"
+        },
+        "coupon": {
+          "type": "boolean"
+        },
+        "expected": {
+          "const": "unknown"
+        },
+        "basis": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "suggestion": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "rule_id",
+        "missing_evidence_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "missing_evidence_code": {
+          "enum": [
+            "NOT_REPRODUCED",
+            "USER_HISTORY",
+            "BUDGET_USAGE",
+            "UNSUPPORTED_ACTION",
+            "REFUND_UNSPECIFIED",
+            "UNSUPPORTED_ORDER",
+            "ZERO_PRICE"
+          ]
+        }
+      }
+    },
+    "invalid_input_response": {
+      "type": "object",
+      "required": [
+        "detail"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "const": "INVALID_INPUT"
+            },
+            "message": {
+              "$ref": "#/$defs/text"
+            }
+          }
+        }
+      }
+    },
+    "simulation_record": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "result"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/key"
+        },
+        "result": {
+          "$ref": "#/$defs/simulate_promo_exploit_output"
+        }
+      }
+    },
+    "round_snapshot": {
+      "type": "object",
+      "required": [
+        "patch_version",
+        "blue",
+        "verification",
+        "simulation",
+        "exposure",
+        "metrics",
+        "verdict",
+        "patch_applied"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "patch_version": {
+          "$ref": "#/$defs/rule_version"
+        },
+        "blue": {
+          "$ref": "#/$defs/blue_output"
+        },
+        "verification": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/verify_rule_patch_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "simulation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/simulate_promo_exploit_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "exposure": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/estimate_financial_exposure_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "metrics": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/calculate_risk_metrics_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "verdict": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/retest_output"
+            },
+            {
+              "const": "N/A"
+            }
+          ]
+        },
+        "patch_applied": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

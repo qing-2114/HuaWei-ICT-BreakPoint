@@ -1,0 +1,67 @@
+{
+  "mode": "LOCAL_REAL_MCP",
+  "schema": "../contracts/breakpoint.schema.json",
+  "examples": "../contracts/examples/positive.json",
+  "timeout_seconds": 5,
+  "automatic_retries": 0,
+  "on_error": "stop",
+  "llm_fallback": false,
+  "transport": {
+    "default": "python",
+    "python": {
+      "modules": [
+        "breakpoint_mcp.promo",
+        "breakpoint_mcp.risk"
+      ]
+    },
+    "stdio": {
+      "enabled": false,
+      "command": "breakpoint-mcp",
+      "server": "breakpoint-chaos-mcp",
+      "arguments": {
+        "payload": "request"
+      }
+    },
+    "http": {
+      "enabled": false,
+      "endpoint": null,
+      "auth_reference": null
+    },
+    "console": "待华为云控制台实测"
+  },
+  "tools": {
+    "simulate_promo_exploit": {
+      "builder": "simulate_request",
+      "input": "simulate_promo_exploit_input",
+      "output": "simulate_promo_exploit_output",
+      "mapping": "输入原生部分退货订单，依次为 threshold_off、member_rate、coupon。保留规则、请求与响应，valid 为假时不建立证据。"
+    },
+    "estimate_financial_exposure": {
+      "builder": "exposure_request",
+      "input": "estimate_financial_exposure_input",
+      "output": "estimate_financial_exposure_output",
+      "mapping": "loss_per_order_cents 采用清的演示假设 exploit_gain_cents。补丁前后复用同一组参数和种子。关闭预算时请求省略 budget_cap_cents，simulation_parameters 回显 null。"
+    },
+    "verify_rule_patch": {
+      "builder": "verify_request",
+      "input": "verify_rule_patch_input",
+      "output": "verify_rule_patch_output",
+      "mapping": "attack_before、attack_after 复用原订单。仅传正式基准的 before/after 和 ux_threshold。remaining_attack_paths 返回退货 SKU。post_patch_loss_cents 为单笔商家损失，另调用敞口工具计算全量模拟值。"
+    },
+    "calculate_risk_metrics": {
+      "builder": "risk_request",
+      "input": "calculate_risk_metrics_input",
+      "output": "calculate_risk_metrics_output",
+      "mapping": "按 35%、25%、20%、20% 加权四项 0–100 分，缺项不评分。输入成对模拟敞口，输出比例，零基线为 N/A。"
+    }
+  },
+  "errors": {
+    "INVALID_INPUT": "工具请求不符合绑定契约，已阻断调用。",
+    "MCP_NOT_CONNECTED": "工具通道未连接或不可达，无法验证。",
+    "MCP_TIMEOUT": "等待工具结果超时，已终止流程。",
+    "MCP_AUTH_ERROR": "工具鉴权失败，请由服务端核验权限。",
+    "INVALID_MCP_RESPONSE": "工具结果缺失、格式错误或与请求不一致，不能作为证据。",
+    "NODE_FAILED": "工具执行异常，流程已终止。"
+  },
+  "tool_version": "0.1.0"
+}

@@ -1,0 +1,50 @@
+{
+  "notice": "评审草案，确定性预期值以清的 MCP 为准",
+  "scenarios": [
+    {
+      "case_id": "normal_purchase",
+      "subtotal_cents": 40000,
+      "returned_cents": 0,
+      "member": true,
+      "coupon": true,
+      "expected": "unknown",
+      "basis": "正常会员使用直播券并达到满减原价门槛。请确认可叠加范围、顺序和舍入，记录原规则与补丁的应付及优惠。"
+    },
+    {
+      "case_id": "below_threshold",
+      "subtotal_cents": 29999,
+      "returned_cents": 0,
+      "member": false,
+      "coupon": false,
+      "expected": "unknown",
+      "basis": "无其他优惠，原价比满减门槛少一分。核对是否误触发满减。"
+    },
+    {
+      "case_id": "at_threshold",
+      "subtotal_cents": 30000,
+      "returned_cents": 0,
+      "member": false,
+      "coupon": false,
+      "expected": "unknown",
+      "basis": "仅比上一样本多一分。核对等于门槛时的满减资格以及补丁是否保留资格。"
+    },
+    {
+      "case_id": "refund_at_threshold",
+      "subtotal_cents": 35000,
+      "returned_cents": 5000,
+      "member": false,
+      "coupon": false,
+      "expected": "unknown",
+      "basis": "合法部分退货后保留商品原价等于门槛。核对优惠分摊、应退金额与是否错误扣回。"
+    },
+    {
+      "case_id": "refund_below_threshold",
+      "subtotal_cents": 30000,
+      "returned_cents": 5000,
+      "member": true,
+      "coupon": false,
+      "expected": "unknown",
+      "basis": "合法部分退货后保留商品原价低于门槛。请先确认会员折扣先后关系，再核对退款重算、扣回及剩余会员权益。"
+    }
+  ]
+}

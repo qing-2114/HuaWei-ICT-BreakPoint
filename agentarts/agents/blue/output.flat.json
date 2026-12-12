@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "blue_output",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "blue_patches",
+    "investigation_suggestions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "blue_patches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target_rule_id",
+          "before_text",
+          "after_text",
+          "mechanism",
+          "business_impact",
+          "plan_id",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target_rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8,
+            "pattern": "^R[1-9][0-9]*$"
+          },
+          "before_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "after_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "mechanism": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "business_impact": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          },
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "operation": {
+            "enum": [
+              "recalculate_refund",
+              "reconcile_cumulative_refund"
+            ]
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "investigation_suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "rule_id",
+          "missing_evidence_code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8,
+            "pattern": "^R[1-9][0-9]*$"
+          },
+          "missing_evidence_code": {
+            "enum": [
+              "NOT_REPRODUCED",
+              "USER_HISTORY",
+              "BUDGET_USAGE",
+              "UNSUPPORTED_ACTION",
+              "REFUND_UNSPECIFIED",
+              "UNSUPPORTED_ORDER",
+              "ZERO_PRICE"
+            ]
+          }
+        }
+      },
+      "maxItems": 32
+    }
+  }
+}
