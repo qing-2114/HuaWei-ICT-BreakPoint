@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).absolute().parents[1] / "src"))
 
-from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
+from src.breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 
 
 class PromoTests(unittest.TestCase):
