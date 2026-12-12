@@ -1,0 +1,35 @@
+{
+  "input": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "request": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50，核验舍入边界、零元与负收益。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    },
+    "knowledge": []
+  },
+  "output": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "parsed_rules": [
+      {
+        "rule_id": "R1",
+        "type": "threshold_off",
+        "text": "满300减50，核验舍入边界、零元与负收益。"
+      }
+    ],
+    "missing_fields": [
+      "user_limit",
+      "budget_cap"
+    ],
+    "assumptions": [],
+    "reason": "OK"
+  }
+}

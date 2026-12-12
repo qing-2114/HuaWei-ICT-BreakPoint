@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "../../contracts/breakpoint.schema.json#/$defs/parser_output",
+  "$defs": {
+    "input": {
+      "$ref": "../../contracts/breakpoint.schema.json#/$defs/parser_input"
+    },
+    "output": {
+      "$ref": "../../contracts/breakpoint.schema.json#/$defs/parser_output"
+    }
+  }
+}

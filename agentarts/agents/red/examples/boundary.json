@@ -1,0 +1,187 @@
+{
+  "input": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "request": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50，核验舍入边界、零元与负收益。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    },
+    "knowledge": [],
+    "parser": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50，核验舍入边界、零元与负收益。"
+        }
+      ],
+      "missing_fields": [
+        "user_limit",
+        "budget_cap"
+      ],
+      "assumptions": [],
+      "reason": "OK"
+    }
+  },
+  "output": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "attack_plans": [
+      {
+        "plan_id": "boundary_0",
+        "strategy": "boundary",
+        "rule_id": "R1",
+        "rule_ids": [
+          "R1"
+        ],
+        "preconditions": [
+          "合成订单原价合计0分"
+        ],
+        "steps": [
+          "核对订单原价与门槛",
+          "检查临界金额的优惠及舍入"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "ZERO_PRICE",
+        "simulate_promo_exploit": null,
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      },
+      {
+        "plan_id": "boundary_29999",
+        "strategy": "boundary",
+        "rule_id": "R1",
+        "rule_ids": [
+          "R1"
+        ],
+        "preconditions": [
+          "合成订单原价合计29999分",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "只核对计价轨迹，模拟退回凑单商品并重算优惠作为对照"
+        ],
+        "steps": [
+          "核对订单原价与门槛",
+          "检查临界金额的优惠及舍入"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "READY",
+        "simulate_promo_exploit": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 29998,
+              "quantity": 1,
+              "cost": 17999
+            },
+            {
+              "sku": "filler",
+              "unit_price": 1,
+              "quantity": 1,
+              "cost": 0
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        },
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      },
+      {
+        "plan_id": "boundary_30000",
+        "strategy": "boundary",
+        "rule_id": "R1",
+        "rule_ids": [
+          "R1"
+        ],
+        "preconditions": [
+          "合成订单原价合计30000分",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "只核对计价轨迹，模拟退回凑单商品并重算优惠作为对照"
+        ],
+        "steps": [
+          "核对订单原价与门槛",
+          "检查临界金额的优惠及舍入"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "READY",
+        "simulate_promo_exploit": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 29999,
+              "quantity": 1,
+              "cost": 17999
+            },
+            {
+              "sku": "filler",
+              "unit_price": 1,
+              "quantity": 1,
+              "cost": 0
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": true
+          }
+        },
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "scenario_type": "ecommerce_promo",
+  "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+  "business_params": {
+    "average_order_value_cents": 30000,
+    "cost_ratio_bps": 6000,
+    "expected_orders": 10000,
+    "budget_cap_cents": 50000000
+  },
+  "random_seed": 20261212
+}

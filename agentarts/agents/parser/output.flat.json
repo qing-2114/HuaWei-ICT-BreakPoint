@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "parser_output",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "rule_version",
+    "parsed_rules",
+    "missing_fields",
+    "assumptions",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "parsed_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "type",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8,
+            "pattern": "^R[1-9][0-9]*$"
+          },
+          "type": {
+            "enum": [
+              "threshold_off",
+              "member_rate",
+              "coupon",
+              "refund",
+              "limit",
+              "budget",
+              "other"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "missing_fields": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "stacking_policy",
+          "stacking_order",
+          "refund_recalculation",
+          "user_limit",
+          "budget_cap",
+          "unknown"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 6,
+      "uniqueItems": true
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "[A-Za-z0-9\\u3400-\\u9fff]"
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "reason": {
+      "enum": [
+        "OK",
+        "NO_PROMO_RULE"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "reason": {
+        "const": "OK"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "parsed_rules": {
+        "minItems": 1
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "parsed_rules": {
+        "const": []
+      },
+      "missing_fields": {
+        "const": []
+      },
+      "assumptions": {
+        "const": []
+      }
+    }
+  }
+}

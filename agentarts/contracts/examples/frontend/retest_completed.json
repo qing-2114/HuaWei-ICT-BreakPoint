@@ -1,0 +1,195 @@
+{
+  "action": "retest",
+  "request": {
+    "scenario_id": "promo-demo-001",
+    "original_rule_version": "v1",
+    "random_seed": 20261212,
+    "patches": [
+      {
+        "target_rule_id": "R4",
+        "after_text": "支持部分退货（部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）"
+      }
+    ]
+  },
+  "response": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v2",
+    "source": "LOCAL_REAL_MCP",
+    "status": "completed",
+    "error": null,
+    "random_seed": 20261212,
+    "business_params": {
+      "average_order_value_cents": 30000,
+      "cost_ratio_bps": 6000,
+      "expected_orders": 10000,
+      "budget_cap_cents": 50000000
+    },
+    "simulation_params": {
+      "expected_orders": 10000,
+      "exploit_difficulty": 3,
+      "has_budget_cap": true,
+      "budget_cap_cents": 50000000,
+      "time_horizon_hours": 24,
+      "simulation_runs": 5000,
+      "random_seed": 20261212,
+      "loss_per_order_cents": 0
+    },
+    "disclaimer": "基于输入参数的模拟估算，不构成真实损失预测。",
+    "trace_ref": "local:promo-demo-001",
+    "brs_score_after": null,
+    "max_loss_after_cents": 0,
+    "tool_calls": [
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok"
+      }
+    ],
+    "hourly_loss_curve_after": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "original_rule_version": "v1",
+    "retest_status": "passed",
+    "retry_count": 0,
+    "remaining_vulnerabilities": [],
+    "verification": {
+      "patch_effective": true,
+      "retest_passed": true,
+      "ux_threshold": 0.8,
+      "post_patch_loss_cents": 0,
+      "remaining_attack_paths": [],
+      "normal_user_scenarios_total": 5,
+      "normal_user_scenarios_preserved": 4,
+      "ux_preservation_score": 0.8,
+      "calculation_trace": [
+        "pre_patch_exploit_gain=3300 cents",
+        "post_patch_merchant_loss=0 cents",
+        "normal_user_scenarios_preserved=4/5"
+      ]
+    },
+    "proof": {
+      "source": "LOCAL_REAL_MCP",
+      "tool": "simulate_promo_exploit",
+      "tool_version": "0.1.0",
+      "input": {
+        "currency": "CNY",
+        "items": [
+          {
+            "sku": "main",
+            "unit_price": 30000,
+            "quantity": 1,
+            "cost": 18000
+          },
+          {
+            "sku": "filler",
+            "unit_price": 10000,
+            "quantity": 1,
+            "cost": 5000
+          }
+        ],
+        "promotion_rules": [
+          {
+            "rule_id": "R1",
+            "type": "threshold_off",
+            "threshold": 30000,
+            "discount": 5000
+          },
+          {
+            "rule_id": "R2",
+            "type": "member_rate",
+            "rate_bps": 8800
+          },
+          {
+            "rule_id": "R3",
+            "type": "coupon",
+            "amount": 4000,
+            "stackable": true
+          }
+        ],
+        "exploit_action": "partial_refund",
+        "refund_sku": "filler",
+        "refund_policy": {
+          "recalculate_or_claw_back_benefit": true
+        }
+      },
+      "output": {
+        "valid": true,
+        "final_paid_cents": 26800,
+        "refund_cents": 8800,
+        "merchant_net_cents": 18000,
+        "merchant_profit_cents": 0,
+        "merchant_loss_cents": 0,
+        "exploit_gain_cents": 0,
+        "calculation_trace": [
+          "gross=40000 cents",
+          "R1: threshold discount 5000 cents",
+          "R2: member rate 4200 cents",
+          "R3: coupon discount 4000 cents",
+          "refund: promotion recalculated, 8800 cents"
+        ],
+        "assumptions": [
+          "threshold eligibility uses pre-discount merchandise total",
+          "promotion order is threshold_off, member_rate, then coupon",
+          "rate calculations use integer half-up rounding",
+          "non-clawback refunds use the returned item's gross price",
+          "refunded item's original payment is allocated pro rata with half-up rounding"
+        ]
+      }
+    },
+    "retest_summary": "本地真实引擎复测通过",
+    "blue_patches": [
+      {
+        "plan_id": "refund",
+        "target_rule_id": "R4",
+        "operation": "recalculate_refund",
+        "before_text": "支持部分退货",
+        "after_text": "支持部分退货（部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）",
+        "mechanism": "仅对部分退货复核剩余商品应享优惠",
+        "business_impact": "需向退货用户展示重算依据及扣回明细"
+      }
+    ],
+    "brs_components_after": null,
+    "exposure_reduction_rate": 1.0,
+    "exposure_reduction_bps": 10000,
+    "patch_effective": true,
+    "post_patch_loss_cents": 0,
+    "normal_user_scenarios_total": 5,
+    "normal_user_scenarios_preserved": 4,
+    "ux_preservation_score": 0.8,
+    "ux_threshold": 0.8
+  }
+}

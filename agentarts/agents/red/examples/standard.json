@@ -1,0 +1,163 @@
+{
+  "input": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "request": {
+      "scenario_type": "ecommerce_promo",
+      "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+      "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000
+      },
+      "random_seed": 20261212
+    },
+    "parser": {
+      "scenario_id": "promo-demo-001",
+      "rule_version": "v1",
+      "parsed_rules": [
+        {
+          "rule_id": "R1",
+          "type": "threshold_off",
+          "text": "满300减50"
+        },
+        {
+          "rule_id": "R2",
+          "type": "member_rate",
+          "text": "会员88折"
+        },
+        {
+          "rule_id": "R3",
+          "type": "coupon",
+          "text": "可叠加直播券"
+        },
+        {
+          "rule_id": "R4",
+          "type": "refund",
+          "text": "支持部分退货"
+        }
+      ],
+      "missing_fields": [
+        "stacking_policy",
+        "stacking_order",
+        "refund_recalculation",
+        "user_limit",
+        "budget_cap"
+      ],
+      "assumptions": [],
+      "reason": "OK"
+    },
+    "knowledge": [
+      {
+        "id": "A01",
+        "kb_type": "A",
+        "content": "满减与会员折扣的计价顺序\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　原价刚达到满减门槛且具备会员资格\n规则模式　折扣和满减的先后未说明\n合成对照步骤　固定合成购物篮和会员资格，分别请求先折后减、先减后折。 对照计算轨迹中门槛判定基数、应付和商家收益。\n可能根因　门槛基数随计算顺序变化\n预防措施　明确判定基数、顺序和舍入节点。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      },
+      {
+        "id": "A02",
+        "kb_type": "A",
+        "content": "券互斥范围缺失\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　同一合成订单能选择多种优惠\n规则模式　仅声明可用券，未列允许组合\n合成对照步骤　固定商品和会员资格，分别选择直播券、会员折扣及两者组合。 核查互斥组合是否被拒绝，并对照允许组合。\n可能根因　缺少优惠配对约束\n预防措施　按批准的组合表逐对校验。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      },
+      {
+        "id": "A03",
+        "kb_type": "A",
+        "content": "凑单后部分退货\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　两件商品合计达到门槛且单独保留一件达不到\n规则模式　允许部分退货但未写明优惠重算\n合成对照步骤　使用合成主商品与凑单商品申请满减，再模拟仅退凑单商品。 固定原支付记录，对照重算与不重算时的退款和保留商品实付。\n可能根因　退货后门槛可能没有重新判定\n预防措施　约定保留商品计价、扣回顺序及退款上界。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      },
+      {
+        "id": "A05",
+        "kb_type": "A",
+        "content": "预算耗尽后仍可申请优惠\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　使用给定的合成预算与申请序列\n规则模式　原文未说明预算控制或耗尽行为\n合成对照步骤　依次模拟剩余额度充足、恰好用尽和不足的申请。 对照启用预算约束和未启用时的模拟参数与敞口曲线。\n可能根因　缺少预算预占及释放条件\n预防措施　明确预算耗尽提示及未完成订单的释放机制。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      },
+      {
+        "id": "A06",
+        "kb_type": "A",
+        "content": "单用户使用次数\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　同一虚拟会员在活动期内重复申请\n规则模式　条款未说明限制口径\n合成对照步骤　分别构造初次、重复和取消后再次申请的合成订单。 对照同用户和不同用户的资格判断，工具不支持则记录待查项。\n可能根因　计数口径与重置时点未定义\n预防措施　明确计数主体、周期、取消与退货例外。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      },
+      {
+        "id": "A07",
+        "kb_type": "A",
+        "content": "门槛与舍入边界\n仅供 Red 生成假设，不可作为漏洞成立证据。\n场景　门槛附近的合成订单\n规则模式　优惠计算中存在小数分或可能抵尽应付金额\n合成对照步骤　比较门槛少一分、恰好达标和多一分的订单，并构造抵扣达应付上限的样本。 对照逐项与最终舍入的计算轨迹，核查零应付和商家负收益是否符合批准的策略。\n可能根因　舍入层级或抵扣上限不清\n预防措施　明确舍入模式、可抵扣范围及计算层级。\nBreakPoint 项目自建合成材料，方案说明 V1.0 §5 · v1.0 · engineering_reviewed · Red"
+      }
+    ]
+  },
+  "output": {
+    "scenario_id": "promo-demo-001",
+    "rule_version": "v1",
+    "attack_plans": [
+      {
+        "plan_id": "refund",
+        "strategy": "partial_refund",
+        "rule_id": "R4",
+        "rule_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "preconditions": [
+          "原文未明确重算规则，按不扣回优惠的演示假设测试",
+          "合成订单，先满减后会员折扣再用券，仅计算原文涉及的优惠",
+          "演示假设直播券面额4000分且可叠加"
+        ],
+        "steps": [
+          "按规则顺序计算合成订单",
+          "退回凑单商品，对照重算与不重算的退款及净额"
+        ],
+        "status": "unverified",
+        "missing_evidence_code": "READY",
+        "simulate_promo_exploit": {
+          "currency": "CNY",
+          "items": [
+            {
+              "sku": "main",
+              "unit_price": 30000,
+              "quantity": 1,
+              "cost": 18000
+            },
+            {
+              "sku": "filler",
+              "unit_price": 10000,
+              "quantity": 1,
+              "cost": 5000
+            }
+          ],
+          "promotion_rules": [
+            {
+              "rule_id": "R1",
+              "type": "threshold_off",
+              "threshold": 30000,
+              "discount": 5000
+            },
+            {
+              "rule_id": "R2",
+              "type": "member_rate",
+              "rate_bps": 8800
+            },
+            {
+              "rule_id": "R3",
+              "type": "coupon",
+              "amount": 4000,
+              "stackable": true
+            }
+          ],
+          "exploit_action": "partial_refund",
+          "refund_sku": "filler",
+          "refund_policy": {
+            "recalculate_or_claw_back_benefit": false
+          }
+        },
+        "estimate_financial_exposure": {
+          "expected_orders": 10000,
+          "exploit_difficulty": 3,
+          "has_budget_cap": true,
+          "budget_cap_cents": 50000000,
+          "time_horizon_hours": 24,
+          "simulation_runs": 5000,
+          "random_seed": 20261212,
+          "loss_source": "exploit_gain_cents"
+        }
+      }
+    ]
+  }
+}
