@@ -1,0 +1,375 @@
+"""Reconstruct the 13 Python node bodies of the v1.0.0 console snapshot.
+
+Only read repository sources. The console sandbox lacks compiled regex objects
+and type(). Keep the substitutions narrow and verify every output digest before
+use. Literal whitespace inside templates is part of the versioned source.
+"""
+
+import json
+import re
+from pathlib import Path
+
+R = Path(__file__).resolve().parents[2]
+
+
+def read(fn):
+    return (R / fn).read_text(encoding="utf-8")
+
+
+def load(fn):
+    return json.loads(read(fn))
+
+
+case = load("examples/main_case.json")
+req = load("agentarts/benchmarks/main_case.json")
+rows = load("examples/normal_user_baseline.json")["scenarios"]
+bench = load("agentarts/benchmarks/attack_regression_suite.json")
+p = read("src/breakpoint_mcp/promo.py")
+r = read("src/breakpoint_mcp/risk.py")
+guard = read("agentarts/agents/parser/guard.py").replace(
+    "from agentarts.scripts.safety_scan import _unsupported", ""
+)
+s = read("agentarts/scripts/safety_scan.py")
+s = s[s.index("_ASSIGN =") : s.index("def unsafe_trace")]
+pol = read("agentarts/agents/policy.py")
+
+
+def fix(c):
+    c = re.sub(r"type\((.+?)\) is not int ", r"(not isinstance(\1,int) or isinstance(\1,bool)) ", c)
+    c = re.sub(r"type\((.+?)\) is not bool", r"not isinstance(\1,bool)", c)
+    c = re.sub(
+        r"type\((.+?)\) not in \(int, float\)",
+        r"(not isinstance(\1,(int,float)) or isinstance(\1,bool))",
+        c,
+    )
+    return c.replace("type(value) is float", "isinstance(value,float)").replace(
+        "from typing import Any", "Any = object"
+    )
+
+
+p, r = map(fix, [p, r])
+base = """import json
+def pack(x):
+    return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+def fail(d,why,status='needs_review'):
+    d.update(status=status,error={'code':why})
+def unique(pairs):
+    out=dict(pairs)
+    if len(out)!=len(pairs):
+        raise ValueError('duplicate')
+    return out
+def get_vote(raw):
+    txt=raw.strip()
+    if txt.startswith('\x60\x60\x60') and txt.endswith('\x60\x60\x60'):
+        txt=txt[3:-3].strip()
+        if txt.startswith('json'):
+            txt=txt[4:].strip()
+    return json.loads(txt,object_pairs_hook=unique)
+def agree(d,args,role,key,expected):
+    if d['status']!='running':
+        return False
+    try:
+        vote=get_vote(args['vote'])
+        ok=vote=={key:expected}
+    except Exception:
+        ok=False
+    d['role_checks'][role]='matched' if ok else 'review'
+    if not ok:
+        fail(d,'EVIDENCE_CONFLICT')
+        d['review_role']=role
+    return ok
+"""
+start = (
+    guard
+    + s
+    + "\nDEFAULT="
+    + repr(req)
+    + r"""
+def bounded(n,a,b):
+    return isinstance(n,int) and not isinstance(n,bool) and a<=n<=b
+def main(args: dict) -> dict:
+    d=dict(status='running',error=None,source='AGENTARTS_PYTHON',engine='breakpoint_mcp 0.1.0',retest_status='not_run',retry_count=0,role_checks={},knowledge={},candidates=[],vulnerabilities=[],blue_patches=[],rounds=[],tool_trace=[],disclaimer='基于输入参数的模拟估算，不构成真实损失预测。补丁为建议草案，需业务和法务审核。')
+    try:
+        t=args['payload'].strip()
+        plain=not t.startswith(('{','['))
+        x=dict(scenario_id='promo-demo-001' if t==DEFAULT['raw_rule_text'] else 'promo-trial',rule_version='v1',request=dict(DEFAULT,raw_rule_text=t)) if plain else json.loads(t,object_pairs_hook=unique)
+        q=x['request']
+        raw=q['raw_rule_text']
+        b=q['business_params']
+        v=x['rule_version']
+        if (set(x)!={'scenario_id','rule_version','request'} or not re.fullmatch('[a-zA-Z0-9_-]{1,64}',x['scenario_id']) or not re.fullmatch('v[1-9][0-9]{0,14}',v)
+            or set(q)!=set(DEFAULT) or q['scenario_type']!='ecommerce_promo' or not isinstance(raw,str) or len(raw)>8192 or not bounded(q['random_seed'],0,2**63-1)
+            or set(b)!=set(DEFAULT['business_params']) or not bounded(b['average_order_value_cents'],1,{order_limit}) or not bounded(b['cost_ratio_bps'],0,10000)
+            or not bounded(b['expected_orders'],1,1000000) or not bounded(b['budget_cap_cents'],0,10**15)):
+            raise ValueError('invalid')
+        parsed=parse_fixture(raw)
+        if sensitive(raw) or parsed['reason']!='OK' or len(parsed['parsed_rules'])>64:
+            fail(d,'NO_PROMO_RULE','failed')
+        else:
+            d.update(x)
+            d.update(parser=parsed,parameter_basis='演示业务参数' if plain else '输入业务参数',demo=q==DEFAULT)
+    except Exception:
+        fail(d,'INVALID_INPUT','failed')
+    return {'state':pack(d),'search':raw[:360] if d['status']=='running' else '输入已拦截'}
+"""
+)
+start = start.replace("{order_limit}", str(10**12 - 10_000))
+policy = (
+    """import re
+from typing import Optional
+def deepcopy(a):
+    return json.loads(pack(a))
+SIM='simulate_promo_exploit'
+EST='estimate_financial_exposure'
+"""
+    + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
+    + pol[pol.index("_RECALC =") : pol.index("_REASONS =")]
+    .replace("validate_parse(raw, parser)", "")
+    .replace('loads(_MAIN.read_text(encoding="utf-8"))', repr(case))
+)
+
+
+def kb(which):
+    cards = [
+        json.loads(x)
+        for x in next((R / "agentarts/knowledge").glob("kb_" + which.lower() + "*/cards.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    docs = {
+        c["id"]: [c["title"], c.get("definition") or c.get("pattern") or c.get("template")]
+        for c in cards
+    }
+    return (
+        "KEYWORDS="
+        + repr({c["id"]: c["keywords"] for c in cards})
+        + "\nCATALOG="
+        + repr(docs)
+        + "\nK="
+        + repr(which)
+        + """
+def select(d,args):
+    found=[]
+    if d['status']=='running':
+        for a in args['hits']:
+            text=a.get('content','')+' '+a.get('subtitle','')
+            for k,card in CATALOG.items():
+                if card[0] in text and card[1] in text and k not in found:
+                    found.append(k)
+        d['knowledge'][K]=dict(hits=len(args['hits']),accepted=found[:])
+        if not found:
+            text=d['request']['raw_rule_text']+' '+' '.join(d['parser']['missing_fields'])
+            found=[k for k in CATALOG if any(term in text for term in KEYWORDS[k])][:5]
+            d['knowledge'][K]['embedded_fallback']=found
+    return {k:CATALOG[k] for k in found}
+"""
+    )
+
+
+def body(c):
+    return 'def main(args: dict) -> dict:\n    d=json.loads(args["state"])\n' + "".join(
+        "    " + l + "\n" for l in c.strip().splitlines()
+    )
+
+
+prepare = kb("B") + body("""
+terms=select(d,args)
+d['terms']=terms
+return {'state':pack(d),'task':pack(dict(parser=d.get('parser'),terms=terms)) if d['status']=='running' else 'SKIP'}
+""")
+plans = policy + body("""
+if agree(d,args,'Parser','types',[x['type'] for x in d.get('parser',{}).get('parsed_rules',[])]):
+    d['attack_plans']=plans_for(d)
+    d['candidates']=d['attack_plans']
+    if not d['attack_plans']:
+        fail(d,'UNVERIFIED_RISK')
+return {'state':pack(d),'search':d['request']['raw_rule_text'][:360] if d['status']=='running' else '无可用计划'}
+""")
+reddata = kb("A") + body("""
+cards=select(d,args)
+task=dict(rules=d.get('parser'),plans=[{k:x[k] for k in ['plan_id','strategy','preconditions','missing_evidence_code']} for x in d['candidates']],cards=cards)
+return {'state':pack(d),'task':pack(task) if d['status']=='running' else 'SKIP'}
+""")
+sim = p.split("def verify_rule_patch")[0] + body("""
+if agree(d,args,'Red','ready',[x['plan_id'] for x in d['candidates'] if x['missing_evidence_code']=='READY']):
+    d['simulations']=[]
+    for x in d['candidates']:
+        if x['missing_evidence_code']!='READY':
+            continue
+        result=simulate_promo_exploit(x['simulate_promo_exploit'])
+        d['tool_trace'].append('simulate_promo_exploit')
+        d['simulations'].append(dict(plan_id=x['plan_id'],result=result))
+        if x['strategy']=='partial_refund' and result['valid'] and result['merchant_loss_cents']>0 and result['exploit_gain_cents']>0 and result['calculation_trace']:
+            d['proof']=dict(plan=x,result=result)
+return {'state':pack(d)}
+""")
+est = r.split("def calculate_risk_metrics")[0] + body("""
+if d['status']=='running' and 'proof' in d:
+    proof=d['proof']
+    scale=dict(proof['plan']['estimate_financial_exposure'])
+    del scale['loss_source']
+    scale['loss_per_order_cents']=proof['result']['exploit_gain_cents']
+    exp=estimate_financial_exposure(scale)
+    d['tool_trace'].append('estimate_financial_exposure')
+    d.update(scale=scale,max_loss_before_cents=exp['max_loss_cents'],exposure_before=exp)
+return {'state':pack(d)}
+""")
+risklib = r[: r.index("def _percentile")] + r[r.index("def calculate_risk_metrics") :]
+risk = (
+    risklib
+    + "PARTS="
+    + repr(bench[0]["mcp_inputs"]["calculate_risk_metrics"])
+    + "\n"
+    + body("""
+task='SKIP'
+if d['status']=='running':
+    if 'proof' not in d:
+        fail(d,'UNVERIFIED_RISK')
+    elif len(d['candidates'])==1:
+        d['risk_before']=calculate_risk_metrics(PARTS if d['demo'] else {})
+        d['tool_trace'].append('calculate_risk_metrics')
+    if 'proof' in d:
+        task=pack(dict(terms=d['terms'],plans=[x['plan_id'] for x in d['candidates']],evidence=d.get('proof'),peak=d.get('max_loss_before_cents')))
+return {'state':pack(d),'task':task}
+""")
+)
+judge = body("""
+verified=[d['proof']['plan']['plan_id']] if 'proof' in d else []
+if agree(d,args,'Judge','verified',verified):
+    d['candidates']=[x for x in d['candidates'] if x['plan_id'] not in verified]
+    if verified:
+        x=d['proof']['plan']
+        d['vulnerabilities']=[dict(plan_id=x['plan_id'],rule_id=x['rule_id'],status='verified',evidence=d['proof']['result'])]
+    if d['candidates'] or not verified:
+        fail(d,'UNVERIFIED_RISK')
+    else:
+        d['brs_score_before']=d['risk_before']['brs_score']
+return {'state':pack(d),'search':d['request']['raw_rule_text'][:360] if d['status']=='running' else '无已核准修补目标'}
+""")
+bluedata = kb("C") + body("""
+cards=select(d,args)
+task='SKIP'
+if d['status']=='running':
+    task=pack(dict(confirmed=d['vulnerabilities'],rules=d['parser']['parsed_rules'],templates=cards))
+return {'state':pack(d),'task':task}
+""")
+patchlib = (
+    policy[: policy.index("_RECALC =")]
+    + pol[pol.index("def render_patch") : pol.index("def _retest")]
+)
+blue = patchlib + body("""
+if d['status']=='running' and agree(d,args,'Blue','target',d['proof']['plan']['rule_id']):
+    d.update(_blue(d))
+    d['before']=d['proof']['plan']['simulate_promo_exploit']
+    d['after']=dict(d['before'],refund_policy={'recalculate_or_claw_back_benefit':True})
+return {'state':pack(d)}
+""")
+pairs = [{"before": x["before"], "after": x["after"]} for x in rows]
+if not all(
+    dict(x["before"], refund_policy=x["after"]["refund_policy"]) == x["after"] for x in pairs
+):
+    raise ValueError("Normal baseline changed outside refund policy")
+verify = (
+    p
+    + "\nNORMAL="
+    + repr([(x["before"], x["after"]["refund_policy"]) for x in pairs])
+    + """
+def test(d):
+    payload=dict(attack_before=d['before'],attack_after=d['after'],normal_user_scenarios=[dict(before=x,after=dict(x,refund_policy=y)) for x,y in NORMAL],ux_threshold=0.80)
+    v=verify_rule_patch(payload)
+    a=simulate_promo_exploit(d['after'])
+    d['tool_trace'].extend(['verify_rule_patch','simulate_promo_exploit'])
+    d.update(verification=v,simulation_after=a,patch_version='v'+str(int(d['rule_version'][1:])+1+d['retry_count']))
+    d['rounds'].append(dict(version=d['patch_version'],patches=d['blue_patches'],verification=v))
+"""
+    + patchlib
+    + body("""
+if d['status']=='running':
+    test(d)
+    v=d['verification']
+    if v['remaining_attack_paths'] and v['ux_preservation_score']>=0.8:
+        d.update(retry_count=1,remaining_attack_paths=['refund'])
+        d.update(_blue(d))
+        test(d)
+return {'state':pack(d)}
+""")
+)
+after = r + body("""
+task='SKIP'
+if d['status']=='running':
+    scale=dict(d['scale'],loss_per_order_cents=d['simulation_after']['exploit_gain_cents'])
+    exp=estimate_financial_exposure(scale)
+    d.update(exposure_after=exp,max_loss_after_cents=exp['max_loss_cents'])
+    risk=calculate_risk_metrics(dict(loss_before_cents=d['max_loss_before_cents'],loss_after_cents=exp['max_loss_cents']))
+    d['tool_trace'].extend(['estimate_financial_exposure','calculate_risk_metrics'])
+    d.update(brs_score_after=risk['brs_score'],exposure_reduction_rate=risk['exposure_reduction_rate'],ux_preservation_score=d['verification']['ux_preservation_score'])
+    task=pack(dict(verification=d['verification'],rounds=len(d['rounds']),after=d['simulation_after']))
+return {'state':pack(d),'task':task}
+""")
+final = body("""
+if d['status']=='running':
+    v=d['verification']
+    ok=(v['patch_effective'] and v['retest_passed'] and v['ux_preservation_score']>=0.80 and not v['remaining_attack_paths'] and d['simulation_after']['exploit_gain_cents']==0 and d['simulation_after']['merchant_loss_cents']==0 and d['patch_version']!=d['rule_version'])
+    if agree(d,args,'Retest','decision','passed' if ok else 'needs_review'):
+        if ok:
+            d.update(status='completed',retest_status='passed')
+        else:
+            low=v['ux_preservation_score']<0.8
+            d.update(retest_status='failed',retry_count=0 if low else 2)
+            fail(d,'UX_REGRESSION_FAILED' if low else 'MAX_RETRY_EXCEEDED')
+keys='scenario_id rule_version patch_version status error retest_status retry_count source engine parameter_basis role_checks review_role knowledge brs_score_before brs_score_after max_loss_before_cents max_loss_after_cents exposure_reduction_rate ux_preservation_score verification disclaimer parser candidates vulnerabilities blue_patches simulation_after rounds tool_trace'.split()
+out={k:d[k] for k in keys if k in d}
+if 'request' in d:
+    out.update(business_params=d['request']['business_params'],random_seed=d['request']['random_seed'])
+if 'exposure_before' in d:
+    out['exposure_summary']={k:v for k,v in d['exposure_before'].items() if k!='hourly_series'}
+    out['preconditions']=d['proof']['plan']['preconditions']
+if d.get('risk_before'):
+    out['brs_components']=d['risk_before']['brs_components']
+if out.get('vulnerabilities'):
+    res=out['vulnerabilities'][0]['evidence']
+    out['merchant_loss_before_cents']=res['merchant_loss_cents']
+    out['exploit_gain_before_cents']=res['exploit_gain_cents']
+if out.get('simulation_after'):
+    out['merchant_loss_after_cents']=out['simulation_after']['merchant_loss_cents']
+    out['exploit_gain_after_cents']=out['simulation_after']['exploit_gain_cents']
+if d.get('candidates'):
+    out['investigation_suggestions']=[dict(plan_id=x['plan_id'],rule_id=x['rule_id'],missing_evidence_code=x['missing_evidence_code'] if x['missing_evidence_code']!='READY' else 'NOT_REPRODUCED') for x in d['candidates']]
+code=(d['error'] or {}).get('code','')
+tips={'NO_PROMO_RULE':'请输入促销条款，去除无关指令。','INVALID_INPUT':'请核对场景、版本、业务参数和随机种子。','UNVERIFIED_RISK':'证据不足，请核实候选计划的缺项，暂不判定通过。','EVIDENCE_CONFLICT':'角色结论与确定性校验不一致，请人工复核。','MAX_RETRY_EXCEEDED':'两轮后仍有损失，请人工核查成本与退货政策。','UX_REGRESSION_FAILED':'正常用户权益保留率未达标，已停止复测。'}
+if d['status']=='completed':
+    msg='合成订单复测通过。商家单笔亏损从'+str(out['merchant_loss_before_cents'])+'分降至'+str(out['merchant_loss_after_cents'])+'分。正常用户样本保留'+str(v['normal_user_scenarios_preserved'])+'/'+str(v['normal_user_scenarios_total'])+'。补丁尚需业务和法务审核。'
+else:
+    msg=tips.get(code,'请人工复核。')
+return {'result':pack(dict(summary=msg,**out))}
+""")
+
+
+def sandbox_source(source):
+    c = (
+        (base + source)
+        .replace("re.compile(", "(")
+        .replace("USER_LIMIT.pattern", "USER_LIMIT")
+        .replace("_EXCLUSIVE.pattern", "_EXCLUSIVE")
+    )
+    c = re.sub(r"\b([A-Z_]+|rule)\.(search|finditer|fullmatch)\(", r"re.\2(\1,", c)
+    return c
+
+
+def sources():
+    bodies = {
+        "guard": start,
+        "parse": prepare,
+        "plans": plans,
+        "cases": reddata,
+        "sim": sim,
+        "est": est,
+        "risk": risk,
+        "verdict": judge,
+        "scope": bluedata,
+        "patch": blue,
+        "verify": verify,
+        "compare": after,
+        "report": final,
+    }
+    return {"node_" + name: sandbox_source(body) for name, body in bodies.items()}

@@ -2,7 +2,7 @@
 
 ## 可直接运行的入口
 
-在仓库根目录用 Python 3.9+ 执行。前两条命令通过本地 Python 函数调用清的确定性 MCP 引擎。五角色由本地代码执行，华为云工作流待控制台实测。
+在仓库根目录用 Python 3.9+ 执行。前两条命令通过本地 Python 函数调用清的确定性 MCP 引擎。五角色由本地代码执行，独立的 23 节点版本见[控制台记录](../cloud/README.md)。
 
 ```sh
 PYTHONPATH=src python3 agentarts/workflow/offline_runner.py
