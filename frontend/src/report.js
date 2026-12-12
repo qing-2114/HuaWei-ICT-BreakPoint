@@ -13,6 +13,10 @@ function finding(v) {
 }
 
 export function markdown({ mode, input, attack, retest, error }) {
+  if (mode === 'api') {
+    const sections = apiSections(input, attack, retest)
+    return ['# BreakPoint 促销规则评估报告', ...Object.entries(sections).map(([name, lines]) => `## ${name}\n\n${list(lines)}`), line(error || '')].join('\n\n')
+  }
   const a = attack ?? {}
   const r = retest ?? {}
   const p = input.business_params
@@ -60,4 +64,40 @@ ${[error, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean)
 
 ${r.remaining_vulnerabilities == null ? '剩余风险待确认' : list(r.remaining_vulnerabilities, finding)}
 `
+}
+
+export function apiSections(input, attack, retest) {
+  const c = input.calculation
+  const a = attack?.result
+  const r = retest?.result
+  const e = a?.exposure
+  const p = e?.simulation_parameters ?? input?.exposure
+  const rules = c.promotion_rules.map(rule => {
+    const labels = { threshold_off: `满 ${money(rule.threshold)} 减 ${money(rule.discount)}`,
+      member_rate: `会员按 ${percent(rule.rate_bps / 10000)} 结算`, coupon: `${money(rule.amount)} 优惠券${rule.stackable ? '可叠加' : '不叠加'}` }
+    return `${rule.rule_id} · ${labels[rule.type]}`
+  })
+  return {
+    固定主案例: ['后端 API · 确定性计算，未调用 AgentArts。仅支持预设的部分退货案例。',
+      `${input.scenario_id} · ${input.rule_version} · 退回 ${c.refund_sku}`,
+        ...c.items.map(i => `${i.sku} · ${money(i.unit_price)} × ${i.quantity}，单件成本 ${money(i.cost)}`), ...rules],
+    模拟参数: p ? [`单笔假设损失 ${money(p.loss_per_order_cents)}，与计算结果独立`,
+      `${p.expected_orders} 单 · ${p.time_horizon_hours} 小时 · ${p.simulation_runs} 次模拟`,
+      `难度 ${p.exploit_difficulty} · 预算上限 ${p.has_budget_cap ? money(p.budget_cap_cents) : '未设'} · 种子 ${p.random_seed}`,
+      ...(p.exploit_success_rate_assumption == null ? [] : [`假设成功率 ${percent(p.exploit_success_rate_assumption)}`])] : [],
+    计算证据: a ? [attack.evidence_status === 'verified' ? '已验证 · 退款超过分摊实付' : '未复现',
+      `实付 ${money(a.final_paid_cents)} · 退款 ${money(a.refund_cents)} · 商家净额 ${money(a.merchant_net_cents)}`,
+      `商家损失 ${money(a.merchant_loss_cents)} · 超额退款 ${money(a.exploit_gain_cents)}`] : [],
+    计算轨迹: [...a?.calculation_trace ?? [], ...r?.calculation_trace ?? []],
+    输入假设: [...a?.assumptions ?? [], ...e?.assumptions ?? []],
+    样例补丁: ['按退货商品原价退款，不扣回优惠。', '按保留商品重算优惠，扣回多享受的优惠。'],
+    回归复测: r ? [`${retest.original_rule_version} → ${retest.patched_rule_version} · ${r.retest_passed && retest.status === 'completed' ? '复测通过' : '需人工复核'}`,
+      `补丁${r.patch_effective ? '有效' : '未生效'} · 单笔商家损失 ${money(a.merchant_loss_cents)} → ${money(r.post_patch_loss_cents)}`,
+      `剩余路径：${r.remaining_attack_paths.join('、') || '无'}`] : ['尚未复测'],
+    正常用户: r ? [`UX 保留度 ${percent(r.ux_preservation_score)} · 阈值 ${percent(r.ux_threshold)}`,
+      `正常样本保留 ${r.normal_user_scenarios_preserved} / ${r.normal_user_scenarios_total}（实付与退款均不变）`] : [],
+    模拟资金敞口: e ? ['补丁前累计值，仅为参数化模拟，不代表实际损失。', `峰值 ${money(e.max_loss_cents)}`,
+      `P50 ${money(e.p50_loss_cents)} · P95 ${money(e.p95_loss_cents)}`] : ['暂无模拟数据'],
+    小时序列: e ? [`逐小时峰值（分）：${e.hourly_series.map(h => h.max_loss_cents).join(', ')}`] : []
+  }
 }

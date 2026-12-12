@@ -21,6 +21,8 @@
         <h2><svg viewBox="0 0 24 24"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>规则沙盒<button id="load" class="link">加载案例</button></h2>
         <form id="sandbox" novalidate>
           <label id="endpoint" hidden>后端地址<input type="url" id="base" placeholder="留空使用同源地址"></label>
+          <div id="fixed" hidden></div>
+          <div id="editable">
           <label>促销规则<textarea id="rules" rows="6" placeholder="输入活动条款、优惠和退款规则"></textarea></label>
           <h3>业务参数</h3>
           <div class="fields">
@@ -30,6 +32,7 @@
             <label>预算上限（元）<input id="budget" inputmode="decimal"></label>
           </div>
           <label class="seed">随机种子<input id="seed" inputmode="numeric"></label>
+          </div>
           <button class="primary" id="run"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l13-8z"/></svg>启动攻防</button>
         </form>
         <div id="parsed"></div>
