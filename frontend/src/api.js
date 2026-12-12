@@ -30,8 +30,9 @@ function check(ok, field) {
 function finding(item) {
   check(text(item?.rule_id) && text(item.title) && ['high', 'medium', 'low'].includes(item.severity), '风险条目')
   check(['verified', 'candidate'].includes(item.status) && strings(item.steps ?? []), '证据状态或步骤')
-  const { proof, steps = [] } = item
-  const evidence = value => text(value) || (value && typeof value === 'object' && Object.keys(value).length > 0)
+  const { proof } = item
+  const steps = item.steps ?? []
+  const evidence = value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0
   const verified = item.status === 'verified' && text(item.precondition) && steps.length &&
     text(proof?.tool) && evidence(proof.input) && evidence(proof.output)
   return { ...item, steps, status: verified ? 'verified' : 'candidate' }
@@ -76,10 +77,10 @@ export function validate(action, data, body) {
   const supported = data.rule_version !== body.original_rule_version && data.status === 'completed' && data.patch_effective === true && remaining &&
     !risks.some(v => v.severity === 'high') && total > 0 && ux >= 0.8 && Math.abs(kept / total - ux) < 1e-6
   if (!verdict || (verdict === 'passed' && !supported)) {
-    return { ...data, remaining_vulnerabilities: risks, status: 'needs_review', retest_status: 'needs_review',
+    return { ...data, remaining_vulnerabilities: remaining == null ? null : risks, status: 'needs_review', retest_status: 'needs_review',
       message: '复测证据不足或不符合验收条件，需人工复核', retest_summary: '暂无法确认补丁通过' }
   }
-  return { ...data, status: verdict === 'needs_review' ? 'needs_review' : data.status, remaining_vulnerabilities: risks }
+  return { ...data, status: verdict === 'needs_review' ? 'needs_review' : data.status, remaining_vulnerabilities: remaining == null ? null : risks }
 }
 
 export async function request(action, body, base, onProgress = () => {}, timeout = 30000) {
@@ -92,7 +93,7 @@ export async function request(action, body, base, onProgress = () => {}, timeout
     const { task_id: id, scenario_id: scenario } = data
     while (['queued', 'pending', 'running'].includes(data.status)) {
       check(text(id) && !['.', '..'].includes(id), '任务 ID')
-      onProgress(data.message || `任务 ${id} 正在运行`)
+      onProgress(text(data.message) ? data.message : `任务 ${id} 正在运行`)
       await new Promise(resolve => setTimeout(resolve, Math.min(800, timeout)))
       data = await read(`${root}/tasks/${encodeURIComponent(id)}`, {}, signal)
       check(data.task_id == null || data.task_id === id, '轮询任务 ID')

@@ -17,7 +17,7 @@ export function markdown({ mode, input, attack, retest, error }) {
   const r = retest ?? {}
   const p = input.business_params
   const verdict = r.status === 'needs_review' ? '需人工复核' : { passed: '通过', failed: '未通过', needs_review: '需人工复核' }[r.retest_status] ?? '未复测'
-  const rate = a.max_loss_before_cents > 0 && r.max_loss_after_cents != null ? (a.max_loss_before_cents - r.max_loss_after_cents) / a.max_loss_before_cents : null
+  const rate = a.max_loss_before_cents > 0 && r.max_loss_after_cents != null ? r.exposure_reduction_rate : null
   return `# BreakPoint 促销规则评估报告
 
 数据源：${mode === 'mock' ? 'Mock 模拟数据，非真实验证' : '后端 API'}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
@@ -58,6 +58,6 @@ ${line(r.retest_summary)}
 
 ${[error, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean).map(line).join('；') || '无额外说明'}
 
-${list(r.remaining_vulnerabilities, finding)}
+${r.remaining_vulnerabilities == null ? '剩余风险待确认' : list(r.remaining_vulnerabilities, finding)}
 `
 }

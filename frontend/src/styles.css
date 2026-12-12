@@ -40,7 +40,7 @@ button:hover:enabled,select:hover:enabled { border-color:var(--blue); color:var(
 #endpoint { display:block; margin-bottom:16px }
 #stages { display:flex; list-style:none; padding:0; margin:22px 0; font-size:12px; color:var(--muted); text-align:center }
 #stages li { flex:1; position:relative; isolation:isolate }
-#stages li + li:before { position:absolute; content:""; top:14px; right:50%; width:100%; border-top:1px dashed #c8d0e1; z-index:-1 }
+#stages li + li:before { position:absolute; content:""; top:14px; right:calc(50% + 18px); width:calc(100% - 36px); border-top:1px dashed #c8d0e1; z-index:-1 }
 #stages b { display:block; margin:0 auto 6px; background:#edf1f7; border-radius:50%; width:28px; line-height:28px; box-shadow:0 0 0 4px white }
 #stages .done b { background:var(--blue); color:white }
 #empty { text-align:center; padding:clamp(52px,8vw,132px) 10px; border:1px dashed var(--line); background:#fafbfe; border-radius:10px }
@@ -85,10 +85,19 @@ del,ins { display:block; text-decoration:none; padding:8px; margin-top:6px; bord
   h1 { font-size:21px }
 }
 @media print {
+  :root,body { background:white; font-size:12px }
+  section + section { break-before:page }
+  section,.pair { break-inside:avoid }
+  article,details { padding:6px; margin:5px 0 }
+  h2,h3,h4,p,ol,#stages,pre { margin:5px 0; line-height:1.4 }
+  h2 { min-height:36px }
+  pre { font-size:10px }
   .columns { display:block }
   textarea { field-sizing:content; height:auto; overflow:visible }
   section,article { border:none; box-shadow:none }
-  button,.mode,#endpoint { display:none }
+  button,.mode,#stages,#endpoint,h3:has(+ .exports),.exports { display:none }
+  h2,h3 { break-after:avoid }
+  @page { margin:12mm }
   details::details-content { content-visibility:visible }
   article { break-inside:avoid }
 }

@@ -44,7 +44,7 @@ test('拒绝无效地址、非 JSON、HTTP 错误、失败状态与超时', asyn
 test('证据不完整时降级候选风险并移除对应补丁，拒绝无效金额、关联与版本', () => {
   const run = fields => validate('attack', { ...attack, ...fields }, {})
   assert.equal(run({}).blue_patches.length, 1)
-  for (const fields of [{ proof: null }, { steps: [] }, { precondition: '' }]) {
+  for (const fields of [{ proof: null }, { steps: [] }, { steps: null }, { proof: { tool: 'MCP', input: {}, output: '未知' } }, { precondition: '' }]) {
     const result = run({ vulnerabilities: [{ ...risk, ...fields }] })
     assert.equal(result.vulnerabilities[0].status, 'candidate')
     assert.deepEqual(result.blue_patches, [])
@@ -55,6 +55,7 @@ test('证据不完整时降级候选风险并移除对应补丁，拒绝无效�
 test('复测按场景、样本数、阈值、补丁有效性和剩余高危校验', () => {
   const run = fields => validate('retest', { ...retest, ...fields }, body)
   assert.equal(run({}).retest_status, 'passed')
+  assert.equal(run({ remaining_vulnerabilities: null }).remaining_vulnerabilities, null)
   assert.equal(run({ retest_status: 'failed' }).retest_status, 'failed')
   assert.throws(() => run({ scenario_id: 'other' }), /场景/)
   for (const fields of [{ status: 'needs_review' }, { patch_effective: false }, { remaining_vulnerabilities: [risk] }, { remaining_vulnerabilities: null }, { ux_preservation_score: 0.7 }, { normal_user_scenarios_preserved: 3 }]) assert.equal(run(fields).retest_status, 'needs_review')
