@@ -17,7 +17,7 @@ from agentarts.scripts.safety_scan import scan
 # A deleted test file disappears from both the directory listing and discovery.
 # Keep the reviewed module set independent of both, while permitting new modules.
 REQUIRED_MODULES = {"test_" + name for name in (
-    "acceptance", "adapter", "audit", "baseline", "blueprint", "capability", "contracts",
+    "acceptance", "adapter", "audit", "baseline", "blueprint", "capability", "cloud", "contracts",
     "engine", "failures", "frontend", "handoff", "knowledge", "metrics", "parser", "prompts",
     "regression", "roles", "runner", "safety_scan", "stubs", "validation",
 )}

@@ -11,7 +11,7 @@
 | 按定义检查 | [正例](examples/positive.json)与[反例](examples/negative.json) | 正例按名称索引。`workflow_output`、`attack_response`、`retest_response` 对应同一次断连演练，其余条目独立校验。反例的 `path` 标识被破坏的字段 |
 | 端到端工作流 | `workflow_input` → `workflow_output` | 在仓库根运行默认命令。`--input` 接收完整的 `scenario_id`、`rule_version` 和 `request`。`request` 是 [attack_request](../benchmarks/main_case.json) |
 | 桥接层内部 | `attack_request`、`attack_response`、`retest_request`、`retest_response` | [project()](../workflow/api.py) 从报告生成服务端快照，供可信侧校验、存储、续接 |
-| 顺的浏览器请求与响应 | [五组前端样例](examples/frontend/)中的 `action`、`request`、`response` | `frontend()` 生成展示字段，按 `POST /api/v1/chaos/attack` 和 `POST /api/v1/chaos/retest` 的预期回放。清当前的计算 API 尚未提供这两条路由 |
+| 拟议工作流请求与响应 | [五组前端样例](examples/frontend/)中的 `action`、`request`、`response` | `frontend()` 生成展示字段，按 `POST /api/v1/chaos/attack` 和 `POST /api/v1/chaos/retest` 的预期回放。清当前的计算 API 尚未提供这两条路由 |
 
 [角色展平脚本](../scripts/flatten_schemas.py)生成各角色目录内的 `input.flat.json` 和 `output.flat.json`，可逐份独立粘贴，不依赖外部文件。`schema.json` 仍保留中央引用供本地维护。平台字段长度及校验能力待华为云控制台实测。
 
@@ -22,7 +22,7 @@ python3 agentarts/workflow/offline_runner.py --disconnected
 node agentarts/scripts/check_frontend.mjs
 ```
 
-第一条运行本地五角色代码和真实引擎。第二条只验证原生复测请求与正式基准。第三条预期退出 1，返回 `needs_review / MCP_NOT_CONNECTED`。最后一条在 Node 中加载顺的真实请求与校验函数，用本地响应替代网络传输。
+第一条运行本地五角色代码和真实引擎。第二条只验证原生复测请求与正式基准。第三条预期退出 1，返回 `needs_review / MCP_NOT_CONNECTED`。最后一条在 Node 中分别加载历史工作流消费者与当前计算 API 请求函数，检查旧格式回放通过且现有 v1 拒绝混用。
 
 ## 四工具原生契约
 
@@ -75,7 +75,7 @@ validate_retest_response(project(report, "retest"), expected_input=payload, atta
 | [复测通过](examples/frontend/retest_completed.json) | `completed / passed` | 承接上一行的首轮补丁，`original_rule_version=v1`、`rule_version=v2`，保留 4/5 |
 | [证据不足](examples/frontend/attack_unverified_risk.json) | `needs_review / UNVERIFIED_RISK` | 注入未复现响应，保留候选，不生成实算敞口 |
 | [达到上限](examples/frontend/retest_max_retry_exceeded.json) | `needs_review / MAX_RETRY_EXCEEDED` | 真实引擎，主商品成本比例改为 6400 基点，两轮后仍有单笔亏损。不可串用 6000 基点的攻击快照 |
-| [超时](examples/frontend/attack_mcp_timeout.json) | `failed / MCP_TIMEOUT` | 注入超时，顺的请求函数在字段校验前抛出错误 |
+| [超时](examples/frontend/attack_mcp_timeout.json) | `failed / MCP_TIMEOUT` | 注入超时，旧版请求函数在字段校验前抛出错误 |
 
 浏览器端用 `null` 表示未测，`0` 表示已计算的零值，空数组表示该列表无记录。小时曲线投影为最大累计敞口整数分数组，`exposure_reduction_rate` 为比例。`exposure_reduction_bps` 为有符号基点，负值允许。绝对值不超过 `Number.MAX_SAFE_INTEGER`（`2**53 - 1`）时发送整数，超出时由 `serialize_bps` 发送十进制字符串。需精确计算时以字符串或 `BigInt` 处理，避免经 `Number` 再转换。
 

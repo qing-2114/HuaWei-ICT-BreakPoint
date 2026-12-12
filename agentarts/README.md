@@ -1,4 +1,8 @@
-# BreakPoint · AgentArts 本地集成
+# BreakPoint · AgentArts 促销审计
+
+[控制台 v1.0.0 的运行方式和实测记录](cloud/README.md) · [完整方案验收对照与阻断项](docs/reports/solution_audit.md)
+
+## 本地集成
 
 从仓库根目录执行。Python 3.9+ 可用标准库直接调用仓库内的四个确定性函数。无需云凭证或独立服务进程。
 
@@ -23,9 +27,9 @@ python3 agentarts/workflow/offline_runner.py --retest-case examples/retest_case.
 | --- | --- |
 | 已本地真实 MCP 引擎验证 | `LOCAL_REAL_MCP` 调用 `src/breakpoint_mcp`。五角色由本地策略执行。正式复测只使用[核准基准](../examples/normal_user_baseline.json)，逐条核对预期 |
 | 已本地离线替身验证 | `LOCAL_TEST_HARNESS_ONLY` 标记受控注入，含断连、超时、异常返回、低 UX、补丁未启用。执行 `python3 agentarts/workflow/offline_runner.py --disconnected` 预期返回 `needs_review / MCP_NOT_CONNECTED` 并退出 1 |
-| 待华为云控制台实测 | 新版角色模型、库内召回、四工具远程传输、分支与循环、鉴权、部署、发布与 Trace。历史证据仅覆盖[原预检及调用详情](precheck/README.md)与[三库独立命中](docs/kb_console_check.md) |
+| 待华为云控制台实测 | 完整角色契约、四工具远程传输、原生分支与循环、鉴权、实例部署和 Trace 导出。另见[原预检及调用详情](precheck/README.md)与[三库独立命中](docs/kb_console_check.md) |
 
-Parser 与 Red 覆盖审核过的促销语法。未支持的计价顺序、历史限次、实时预算占额等应保留候选。未知输入不得套用主例结论。清的计算 API 和顺的工作流接口仍需服务端桥接。可选用 Node 运行 `node agentarts/scripts/check_frontend.mjs`，以本地五组交换数据回放顺的请求函数，网络传输由内存替身承担。
+Parser 与 Red 覆盖审核过的促销语法。未支持的计价顺序、历史限次、实时预算占额等应保留候选。未知输入不得套用主例结论。当前页面直连本地计算 API，未接入云端工作流。运行 `node agentarts/scripts/check_frontend.mjs` 对照历史契约与现有 v1。已装后端测试依赖时，可运行 `PYTHONPATH=src python3 -B agentarts/scripts/check_v1.py`，用 FastAPI 实际响应回放现有前端函数。
 
 ## 交接入口
 

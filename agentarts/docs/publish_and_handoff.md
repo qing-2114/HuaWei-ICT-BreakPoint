@@ -8,8 +8,8 @@
 | 三库独立命中测试 | 已配置、已控制台实测。[三库转录](kb_console_check.md)仅覆盖知识库管理页 |
 | 故障注入和异常路由 | 已本地离线替身验证，标记 `LOCAL_TEST_HARNESS_ONLY`。见[覆盖矩阵](reports/gate_3.md) |
 | 默认流程、正式样本与四工具 | 已本地真实 MCP 引擎验证，标记 `LOCAL_REAL_MCP`。五角色使用本地策略，调用清的 Python 函数。已本地自动化验证金额、模拟敞口、UX 和指标映射 |
-| 浏览器契约 | 顺的请求代码与五套响应已在本地用内存 fetch 替身回放。公开路由和网络部署待与清联调，页面及导出待与顺核验 |
-| 五角色画布、工作流内召回、云端工具调用、Trace 和发布权限 | 待华为云控制台实测。尚无此次五角色版本的部署、访问链接或云端闭环证据 |
+| 浏览器契约 | 现有 /v1 计算接口与五套工作流提案分开回放。工作流桥接待与清联调。详见[方案对照](reports/solution_audit.md) |
+| 独立画布 | [v1.0.0 试运行记录](../cloud/README.md)覆盖五个模型核对、三库和沙箱内计算。完整角色契约、远程工具、Trace 导出与部署访问待华为云控制台实测 |
 
 从仓库根目录执行以下命令。前三条使用 Python 3.9+ 标准库，最后一条使用 Node 单独复查顺的接口。完整检查记录见[阶段 4](reports/gate_4.md)。
 
@@ -22,7 +22,7 @@ node agentarts/scripts/check_frontend.mjs
 
 ## Roxy 的发布核验单
 
-以下全部待控制台实测。既有平台链接是历史核对依据，请按参赛账号实际入口、版本与费用重新确认。
+以下清单面向完整蓝图，未覆盖部分待控制台实测。既有平台链接是历史核对依据，请按参赛账号实际入口、版本与费用重新确认。
 
 - [ ] 确认区域、项目、工作空间与授权范围。记录模型可用性、CU、知识库空间、额度、费用和到期时间。预检时的限额体验与创建三库前的套餐信息均是历史记录。
 - [ ] 保留「BreakPoint规则预检」原稿，在「开发中心 → 智能体管理 → 工作流」另建隔离草稿。参照[节点手册](../workflow/workflow_blueprint.md)、[绑定表](../workflow/workflow_spec.json)和[平台矩阵](agentarts_capability_matrix.md)逐项验证。编排规格和卡片 JSONL 均不可直接作为工作流 DSL 导入。
@@ -62,7 +62,7 @@ node agentarts/scripts/check_frontend.mjs
 
 1. 从部署详情核对 `POST /runtimes/{runtime_name}/invocations`。根据选定的 IAM、OAuth 2.0 或 API Key 核验 Authorization 及签名要求。IAM 另核对 `X-Sdk-Content-Sha256` 的 `UNSIGNED-PAYLOAD` 约定。凭证、签名和会话信息只由清的服务端管理，不写入仓库、提示词、浏览器或可见日志。
 2. 检查 JSON 请求头、`x-hw-agentarts-session-id` 的字符与长度限制（历史要求为英数字、下划线、连字符，至多 64 字符）、会话隔离、`X-Request-Id` 关联以及 `X-Invoke-Mode` 的 published 与 debug 范围。会话标识不能替代平台 Trace。
-3. 工作流 `inputs` 对应开始节点所需变量。字符串入口在 `inputs.payload` 放入一次序列化的 workflow_input。原预检仅使用 `inputs.query` 承载原文。单智能体直调的参数表另核。
+3. 工作流 `inputs` 对应开始节点所需变量。独立画布 v1.0.0 使用 String 型 query，运行时映射尚待验证。蓝图的备用字符串入口在 `inputs.payload` 放入一次序列化的 workflow_input。原预检仅使用 `inputs.query` 承载原文。单智能体直调的参数表另核。
 4. 服务端按 SSE 帧解析 data。核对 `workflow_finished` 的 `data.status.desc`，区分 waiting 与 succeeded。不能仅按数字码、增量 message、HTTP 200 或 end 判成功。仅在唯一成功终态且无错误时按部署映射解析 `data.outputs.user_fields` 的 `result` 或 `responseContent`，再通过契约与语义校验。断流、冲突终态、异常或超时立即停止。
 5. 若顺需要轮询，清再实现限定有效期的任务查询。浏览器只接收脱敏状态和业务结果，不接收原始 SSE、推理文本或内部日志。
 
@@ -103,7 +103,7 @@ node agentarts/scripts/check_frontend.mjs
 
 ## 给顺的展示约定
 
-五套文件均含 `action`、`request`、`response`。运行 `node agentarts/scripts/check_frontend.mjs` 会使用顺的真实请求函数及本地替代的 fetch。前四种非失败响应另经 `validate()` 检查。该脚本不发网络请求，不能据此认定后端已部署或页面已验收。
+五套文件均含 `action`、`request`、`response`。运行 `node agentarts/scripts/check_frontend.mjs` 会用 7596713 的历史消费者回放，再检查现有 v1 对不兼容响应的拒绝。前四种非失败响应另经 `validate()` 检查。该脚本不发网络请求，不能据此认定后端已部署或页面已验收。
 
 | 样例 | 预期显示 | 来源和判断点 |
 | --- | --- | --- |
@@ -111,10 +111,10 @@ node agentarts/scripts/check_frontend.mjs
 | [复测通过](../contracts/examples/frontend/retest_completed.json) | completed / passed | LOCAL_REAL_MCP，v1 → v2，4/5 保留，模拟敞口下降 100% |
 | [未验证候选](../contracts/examples/frontend/attack_unverified_risk.json) | needs_review / UNVERIFIED_RISK | LOCAL_TEST_HARNESS_ONLY，注入 valid=false，展示待调查项。无已确认漏洞、无补丁、金额缺测 |
 | [两轮耗尽](../contracts/examples/frontend/retest_max_retry_exceeded.json) | needs_review / MAX_RETRY_EXCEEDED，复测 failed | LOCAL_REAL_MCP，主商品成本比例改为 6400 基点，独立场景快照。v3 套利收益归零但单笔商家仍亏损 1200 分，禁止显示通过 |
-| [工具超时](../contracts/examples/frontend/attack_mcp_timeout.json) | failed / MCP_TIMEOUT | LOCAL_TEST_HARNESS_ONLY，模拟首次计价超时，顺的 request 走抛错路径 |
+| [工具超时](../contracts/examples/frontend/attack_mcp_timeout.json) | failed / MCP_TIMEOUT | LOCAL_TEST_HARNESS_ONLY，模拟首次计价超时，历史 request 走抛错路径 |
 
 - 首两例使用 `promo-demo-001` 和 40 元直播券假设。顺的内置 Mock 为 `DEMO-001`、20 元券、退款规则 R3、9/10 保留，须与正式样例分开展示。成本变体复用主例 ID 与种子，服务端按原始输入摘要隔离。
-- 原始 `attack_plans` 均标 unverified。裁决后 `candidates` 和 `vulnerabilities` 分列。已确认卡片保留计划、规则、前提、步骤和 `proof.tool/input/output`。当前界面可通过 `unknowns` 读取按调查原因码生成的文案。请顺再确认独立候选卡的展示。
+- 原始 `attack_plans` 均标 unverified。裁决后 `candidates` 和 `vulnerabilities` 分列。已确认卡片保留计划、规则、前提、步骤和 `proof.tool/input/output`。工作流提案可通过 `unknowns` 读取按调查原因码生成的文案。请顺再确认独立候选卡的展示。
 - 补丁按同一 `plan_id` 和 `target_rule_id` 展示原文、操作、Diff、理由与影响。工作流未复测为 `not_run`，攻击投影省略复测字段。复测投影将未运行映射为 `needs_review`。首轮通过计 0，第二轮通过计 1，耗尽计 2。0.79 立即复核，0.80 是 MVP 阈值。通过还须版本演进、计数与得分一致、补丁有效、复测通过且无残留路径。
 - BRS 按敞口、可利用性、范围、可信度分别加权 35%、25%、20%、20%。主例[演示分项](../benchmarks/demo_brs.json)为 80、60、50、90，工具加权得 71。补丁后缺分项时保留 N/A。浏览器接收 null 表示缺测，数字 0 表示实际计算为零。无基线时不计算下降比例。收敛率允许为负，超出 `Number.MAX_SAFE_INTEGER` 的绝对基点值按十进制字符串交付，显示比例仍取 `exposure_reduction_rate`。
 - 页面与导出应保留版本、来源、错误、业务参数、模拟参数、种子、`trace_ref` 和免责声明。替身始终标明离线故障注入。本地引用不可充作云端 Trace。内层 `request_snapshot`、各轮快照与完整 Trace 不发送给浏览器。
