@@ -30,9 +30,7 @@ def iter_python_files():
                 for path in sorted(base.rglob("*.py"))
                 if ".venv" not in path.parts and "__pycache__" not in path.parts
             )
-    serve = ROOT / "frontend" / "serve.py"
-    if serve.exists():
-        files.append(serve)
+    files.extend(sorted((ROOT / "frontend").glob("*.py")))
     return files
 
 

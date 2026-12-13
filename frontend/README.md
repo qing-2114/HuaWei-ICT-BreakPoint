@@ -1,53 +1,71 @@
-# BreakPoint 促销规则攻防台
+# BreakPoint 促销规则攻防指挥台
 
-本地演示分两种：默认 Mock 可离线查看演示数据；“后端 API”调用仓库的 FastAPI v1 和确定性计算函数。没有调用 AgentArts，也没有连接真实订单。当前 API 只接收结构化参数，控制台直接复用仓库的固定案例，不将自由文本伪装成已解析结果。
+三栏控制台支持编辑促销规则、查看逐项证据和补丁、最多两轮复测，以及导出 Markdown、JSON 或打印为 PDF。默认选中「攻防工作流（本地真实 MCP）」。15 组预置案例使用合成订单。
 
-## 启动（仓库根目录，PowerShell）
+## 首次构建
 
-首次安装依赖并构建，实测 Python 3.14、Node 24、Edge 159：
+在仓库根目录使用 Python 3.11+ 和 Node.js 22.13（22.x 系列）或 24 LTS。以下示例使用 PowerShell，macOS 和 Linux 见[根目录快速启动](../README.md#快速启动)。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[test]'
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
 ```
 
-一个进程同时提供界面和 API：
+## 选择运行位置
+
+### 本机前端和本机 API
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn frontend.serve:app --host 127.0.0.1 --port 8080
 ```
 
-浏览器打开 http://127.0.0.1:8080/ ，检查 `/health` 返回 `{"status":"ok"}`。更新界面或样例后重新构建并重启。只需本机浏览器，无演示账号。不要用文件方式直接打开 HTML。
+打开 http://127.0.0.1:8080/ 。如需在本机后端读取工作流凭证，先在仓库根目录配置本地 `.env`，再给上述命令追加 `--env-file .env`。不要把密钥写入浏览器、前端源码或提交到 Git。
 
-开发时可改用两个终端，在仓库根目录分别执行以下两行，打开 http://127.0.0.1:5173/ ：
+### 本机前端和华为云指挥台 API
+
+适用于已部署配套 FastAPI 容器、允许通过会话头调用的 AgentArts HTTPS 运行时。将示例地址替换为自己的指挥台调用地址。也可以在根目录 `.env` 中设置同名变量，并省略第一行。
+
+```powershell
+$env:BREAKPOINT_CONSOLE_URL = 'https://gateway.region.huaweicloud-agentarts.com/runtimes/console/invocations'
+.\.venv\Scripts\python.exe -m frontend.cloud
+```
+
+打开 http://127.0.0.1:18742/ 。保持后端地址为空，代理会将你提交的规则、参数和合成状态发送到指定的华为云容器。请勿输入真实订单或个人信息。关闭进程可停止代理，云端实例继续运行。
+
+- 代理只监听本机回环地址，从本地 `frontend/dist` 加载界面。每次启动生成新的 `X-Hw-Agentarts-Session-Id`，同一进程内复用该值。重启后请重新评估再复测。
+- 目标地址格式为 `https://<网关>.<区域>.huaweicloud-agentarts.com/runtimes/<运行时名称>/invocations`，可带末尾斜杠和 `?endpoint=Latest`。不要填写分享页、工作流 URL 或令牌。代理只访问 `Latest`，不传递浏览器的 Cookie 或 Authorization。
+- 允许转发健康检查、预置场景、运行时状态、基准评测、攻防及复测请求和任务查询。不提供通用代理、直接访问 `/mcp` 或额外的云端鉴权功能。
+
+## 选择执行通道
+
+| 页面选项 | 实际执行位置和用途 |
+|---|---|
+| 攻防工作流（本地真实 MCP） | 使用所选后端进程内的确定性计算引擎。在 8080 入口运行于本机，在 18742 入口运行于远端容器 |
+| 华为云 AgentArts（后端桥接） | 后端异步调用已部署的工作流。运行该后端的环境需配置 `AGENTARTS_RUNTIME_URL`、对应版本和有效鉴权，详见[环境变量示例](../.env.example) |
+| 同步计算 API（固定主案例 v1） | 使用仓库的[主案例](../examples/main_case.json)和[复测输入](../examples/retest_case.json)调用 `/v1/attacks`、`/v1/retests` |
+| Mock 模拟（离线演示） | 使用前端内置演示数据，适合检查展示和导出 |
+
+## 验收与排查
+
+1. 检查当前入口下的 `/health` 是否返回 `{"status":"ok"}`。查看 `/api/v1/chaos/runtime/status`，分别核实 `local_mcp.ready` 和 `agentarts.configured`。若后者为 `false`，默认通道仍可运行，工作流桥接会提示未配置。
+2. 保持默认通道，选择主案例，依次点击「启动攻防」「应用补丁并复测」。预期风险分 71 → 10、正常样本保留 4/5。选择累计退货案例可验证两轮复测。高成本 6400 bps 案例应在两轮后转人工复核。
+3. 点击「运行全套基准」查看 15 组明细。导出报告时，`LOCAL_REAL_MCP` 表示后端进程内计算，不能据此认定已调用独立 MCP 服务或低代码工作流。
+4. 直接访问云端运行时出现 `Session ID not found` 时，改从本机代理入口打开。若遇到 401 或 403，核实运行时的访问要求和页面来源。若遇到 502，检查网关、运行时状态和上游 JSON 响应。快照过期或出现 409 冲突时重新评估。
+
+## 开发与测试
+
+开发模式下，在两个终端分别从仓库根目录启动本机 API 和 Vite。访问 http://127.0.0.1:5173/ ，后端地址留空。Vite 将 API 请求转至本机 8000 端口。
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn breakpoint_api.main:app --host 127.0.0.1 --port 8000
 npm.cmd --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-## 演示与故障定位
-
-1. 选择“后端 API”，**后端地址留空**。开发服务器会代理 `/health` 和 `/v1/` 到 8000；一体部署直接使用同源路由。不要将 8000 端口填入页面，当前后端未开放浏览器跨域。
-2. 启动攻防，查看 `promo-demo-001` 的 R1–R3、计算轨迹和假设。实付 268 元，退款 100 元，商家损失 12 元，超额退款 33 元。敞口模拟采用样例独立给定的每单 33 元，不能把它当成商家单笔损失或实际预测。
-3. 查看固定补丁，应用并复测。v1 → v2，商家损失 12 → 0 元，正常样本保留 4/5，正好达到项目阈值 80%。只代表这组样本通过。导出 Markdown、JSON 或打印另存 PDF。后端未返回 BRS、补丁后模拟曲线或 AgentArts Trace，API 模式不显示虚构值。
-4. 切回 Mock 可演示另一组预设（9/10），修改输入清空旧结果，自定义规则标为待复核。刷新后回到 Mock。
-
-真实请求按 [v1 契约](../docs/api-contract.md) 同步 POST `/v1/attacks` 和 `/v1/retests`，分别使用 [主案例](../examples/main_case.json) 与 [复测案例](../examples/retest_case.json)，30 秒超时。404 先确认使用新版本、地址留空及代理路径；5xx 先查 8000 服务；422 检查示例和后端版本。独立托管时将 `frontend/dist` 放到站点根目录，同源转发 `/v1/` 与 `/health`；若指定其他服务根地址，不含 `/v1`，需另行配置 HTTPS、允许站点来源和 POST/OPTIONS、Content-Type。站点权限由托管环境控制，不向浏览器传平台密钥。回滚时切回匹配的上一版静态目录与服务。
-
-## 验证与交接
-
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\ruff.exe check src tests frontend/serve.py
-.\.venv\Scripts\ruff.exe format --check src tests frontend/serve.py
-.\.venv\Scripts\python.exe -m compileall -q src tests frontend/serve.py
-$env:BROWSER_CHANNEL='msedge'
+.\.venv\Scripts\python.exe -m pytest -q tests/test_console_proxy.py
 npm.cmd --prefix frontend run check
 ```
 
-`check` 依次执行 ESLint、Node 测试、构建、Playwright。测试自行启动 4189 端口，使用仓库根目录 `.venv` 中的 Python。其他平台可在 frontend 执行 `npx playwright install chromium` 并不设置 BROWSER_CHANNEL。截图与 PDF 位于 `frontend/test-results`，重跑会替换。
-
-2026-12-12：本地 Python 39 项、Node 5 组、Edge 三种视口各 4 条流程通过。正常 API 流程直连本地 FastAPI，异常测试单独模拟 404、断网、无效补丁。已验证本机同源部署和开发代理。参赛托管环境、外部演示设备、线上访问权限和 AgentArts 联调仍待团队提供并验收。
+`check` 依次执行 ESLint、Node 测试、构建和 Playwright。浏览器测试启动本机 4189 端口，覆盖 1366、1920、390 三种视口。可设置 `BROWSER_EXECUTABLE_PATH` 指向已安装的 Chrome，或在 frontend 目录运行 `npx playwright install chromium`。代理单测通过模拟上游验证请求范围、会话和错误处理，实际云端联调需另行执行。
