@@ -6,6 +6,32 @@ const percent = n => n == null ? 'N/A' : `${+(n * 100).toFixed(2)}%`
 const line = s => String(value(s)).replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}[\]()<>#!|~]/g, '\\$&')
 const list = (items, render = line) => items?.length ? items.map(v => `- ${render(v)}`).join('\n') : '无记录'
 
+export function refundLines(a) {
+  if (!a) return []
+  return [
+    a.reason,
+    `实付 ${money(a.paid_cents)}，实际退款 ${money(a.refund_cents)}`,
+    `按实付分摊 ${money(a.allocated_cents)}，实际减分摊 ${money(a.allocation_delta_cents)}`,
+    `按留存商品重算 ${money(a.recalculated_cents)}，实际减重算 ${money(a.recalculation_delta_cents)}`,
+    `商家净额 ${money(a.merchant_net_cents)}，留存商品成本 ${money(a.retained_cost_cents)}，会计亏损 ${money(a.merchant_loss_cents)}`,
+    '两种差额不能相加。未扣回优惠且退款超过分摊实付，并形成会计亏损，才确认该退款风险。'
+  ]
+}
+
+export function scores(a, r) {
+  const label = data => [data?.brs_version ?? '版本未知', data?.brs_basis ?? '来源未知'].join(' · ')
+  const valid = (data, phase) => data?.brs_version === 'BRS-1.0' && data.brs_basis === 'normalized_deterministic' &&
+    Number.isFinite(data['brs_score_' + phase]) && ['exposure', 'exploitability', 'impact', 'confidence']
+      .every(k => Number.isFinite(data['brs_components_' + phase]?.[k]))
+  const before = valid(a, 'before')
+  const tested = r?.brs_score_after != null
+  const compare = before && valid(r, 'after')
+  const reason = compare ? '按相同公式和口径复算' : a?.brs_score_before == null
+    ? '证据不足，未评分' : !before || tested ? '版本、来源或分项不完整或不一致，不作比较' : '等待复测'
+  return { before: before ? a : null, after: compare ? r : null,
+    label: label(a) + (tested && label(a) !== label(r) ? ' / ' + label(r) : '') + ' · ' + reason }
+}
+
 function finding(v) {
   const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   const planNote = v.plan_id ? ` [${line(v.plan_id)}]` : ''
@@ -24,6 +50,7 @@ export function markdown(state) {
   }
   const a = attack ?? {}
   const r = retest ?? {}
+  const score = scores(a, r)
   const p = input.business_params
   const verdict = r.status === 'needs_review' ? '需人工复核' : { passed: '通过', failed: '未通过', needs_review: '需人工复核' }[r.retest_status] ?? '未复测'
   const rate = a.max_loss_before_cents > 0 && r.max_loss_after_cents != null ? r.exposure_reduction_rate : null
@@ -55,6 +82,8 @@ ${list(a.parsed_rules, rule => `${line(rule.rule_id)}：${line(rule.text)}`)}
 
 ${list(a.vulnerabilities, finding)}
 
+${a.refund_audit ? '## 退款依据\n\n' + list(refundLines(a.refund_audit)) : ''}
+
 ## 候选风险（未证实）
 
 ${list(a.candidates, finding)}
@@ -69,9 +98,10 @@ ${r.next_patches?.length ? '## 下一轮建议（尚未复测）\n\n' + list(r.n
 
 ${line(r.retest_summary)}
 
-- BRS：${value(a.brs_score_before)} → ${value(r.brs_score_after)}
-- BRS 分项：${line(JSON.stringify(a.brs_components_before))} → ${line(JSON.stringify(r.brs_components_after))}
-- 单笔套利收益基数（分）：${value(a.simulation_params?.loss_per_order_cents)} → ${value(r.simulation_params?.loss_per_order_cents)}
+- BRS 口径：${line(score.label)}
+- BRS：${value(score.before?.brs_score_before)}${score.after ? ` → ${score.after.brs_score_after}` : ''}
+- BRS 分项：${line(JSON.stringify(score.before?.brs_components_before))}${score.after ? ' → ' + line(JSON.stringify(score.after.brs_components_after)) : ''}
+- 单笔模拟敞口基数（分）：${value(a.simulation_params?.loss_per_order_cents)} → ${value(r.simulation_params?.loss_per_order_cents)}
 - 模拟敞口：${money(a.max_loss_before_cents)} → ${money(r.max_loss_after_cents)}，收敛率 ${percent(rate)}，精确基点 ${line(r.exposure_reduction_bps)}
 - 小时序列（分）：${value(a.hourly_loss_curve_before?.join(', '))} → ${value(r.hourly_loss_curve_after?.join(', '))}
 - 正常用户保留度：${percent(r.ux_preservation_score)}（${value(r.normal_user_scenarios_preserved)}/${value(r.normal_user_scenarios_total)}，MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}）
@@ -110,7 +140,8 @@ export function apiSections(input, attack, retest) {
       `${p.expected_orders} 单 · ${p.time_horizon_hours} 小时 · ${p.simulation_runs} 次模拟`,
       `难度 ${p.exploit_difficulty} · 预算上限 ${p.has_budget_cap ? money(p.budget_cap_cents) : '未设'} · 种子 ${p.random_seed}`,
       ...(p.exploit_success_rate_assumption == null ? [] : [`假设成功率 ${percent(p.exploit_success_rate_assumption)}`])] : [],
-    计算证据: a ? [attack.evidence_status === 'verified' ? '已验证 · 退款超过分摊实付' : '未复现',
+    计算证据: a ? [attack.evidence_status === 'verified' ? '已验证 · 退款超过分摊实付' : attack.evidence_status === 'review' ? '需人工复核' : '未复现',
+      ...refundLines(attack.refund_audit),
       `实付 ${money(a.final_paid_cents)} · 退款 ${money(a.refund_cents)} · 商家净额 ${money(a.merchant_net_cents)}`,
       `商家损失 ${money(a.merchant_loss_cents)} · 超额退款 ${money(a.exploit_gain_cents)}`] : [],
     计算轨迹: [...a?.calculation_trace ?? [], ...r?.calculation_trace ?? []],

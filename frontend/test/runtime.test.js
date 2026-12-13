@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { validateReductionBps, checkedReport, retestRequest, chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from '../src/api.js'
-import { markdown } from '../src/report.js'
+import { markdown, scores } from '../src/report.js'
 import { attack, retest, example } from '../src/mock.js'
 import main from '../../examples/main_case.json' with { type: 'json' }
 import patch from '../../examples/retest_case.json' with { type: 'json' }
@@ -336,4 +336,15 @@ test('画布需五角色一致，完整配套结果也必须匹配实际提交�
     assert.doesNotMatch(JSON.stringify(checkedReport(changed)), /"passed"/)
     assert.doesNotMatch(markdown(changed), /复测：通过/)
   }
+})
+
+test('只有相同公式和来源的完整评分可比较', () => {
+  const tags = { brs_basis: 'normalized_deterministic', brs_version: 'BRS-1.0' }
+  const a = { ...attack, ...tags }
+  const r = { ...retest, ...tags }
+  assert.equal(scores(a, r).after, r)
+  for (const change of [{ brs_basis: 'mock' }, { brs_version: 'v0' }, { brs_components_after: {} }]) {
+    assert.equal(scores(a, { ...r, ...change }).after, null)
+  }
+  assert.equal(scores(attack, r).after, null)
 })

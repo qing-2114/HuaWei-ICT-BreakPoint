@@ -2,6 +2,7 @@ import json
 import re
 from copy import deepcopy
 
+from breakpoint_api.reporting import BRS_BASIS, BRS_VERSION, compute_brs_components
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
@@ -152,30 +153,6 @@ def scenario_plans(workflow):
     return parser["parsed_rules"], plans
 
 
-def compute_brs_components(max_loss_cents, budget_cap_cents, verified_count, total_plans):
-    if max_loss_cents is None or total_plans <= 0:
-        return None, None
-    cap = max(budget_cap_cents, 1)
-    exposure = min(100, round(max_loss_cents * 100 / cap)) if max_loss_cents > 0 else 0
-    exploitability = min(100, 30 + verified_count * 35) if verified_count > 0 else 0
-    scope = min(100, 25 + total_plans * 15) if verified_count > 0 else 10
-    confidence = 90 if verified_count > 0 else 40
-    metrics = calculate_risk_metrics(
-        {
-            "financial_exposure_score": exposure,
-            "exploitability_score": exploitability,
-            "impact_scope_score": scope,
-            "evidence_confidence_score": confidence,
-        }
-    )
-    return metrics["brs_score"], {
-        "exposure": exposure,
-        "exploitability": exploitability,
-        "impact": scope,
-        "confidence": confidence,
-    }
-
-
 def confirm_exposure(params, peak, curve, summary, pid):
     exposure = estimate_financial_exposure(params)
     points = [h["max_loss_cents"] for h in exposure.pop("hourly_series")]
@@ -196,21 +173,43 @@ def confirm_scores(attack, workflow, cloud, pid):
     parts = read("demo_brs.json") if demo else {}
     risk = calculate_risk_metrics(risk_request(parts))
     if cloud is not None:
-        if cloud.get("retest_status") != "not_run":
-            check_fields(
-                cloud,
-                {
-                    "brs_score_before": risk["brs_score"],
-                    "brs_components": risk["brs_components"],
-                    "brs_score_after": calculate_risk_metrics({})["brs_score"],
-                    "role_checks": dict.fromkeys(
-                        ("Parser", "Red", "Judge", "Blue", "Retest"), "matched"
-                    ),
-                },
-                pid,
+        if cloud.get("retest_status") == "not_run":
+            return
+        expected = {
+            "role_checks": dict.fromkeys(("Parser", "Red", "Judge", "Blue", "Retest"), "matched")
+        }
+        if "brs_version" in cloud:
+            cap = workflow["request"]["business_params"]["budget_cap_cents"]
+            count = len(attack["attack_plans"])
+            before, parts = compute_brs_components(
+                attack["max_loss_before_cents"], cap, len(attack["vulnerabilities"]), count
             )
+            after, post = compute_brs_components(
+                cloud["max_loss_after_cents"],
+                cap,
+                len(cloud["verification"]["remaining_attack_paths"]),
+                count,
+            )
+            expected.update(
+                brs_version=BRS_VERSION,
+                brs_basis=BRS_BASIS,
+                brs_score_before=before,
+                brs_components=parts,
+                brs_components_before=parts,
+                brs_score_after=after,
+                brs_components_after=post,
+            )
+        else:
+            expected.update(
+                brs_score_before=risk["brs_score"],
+                brs_components=risk["brs_components"],
+                brs_score_after=calculate_risk_metrics({})["brs_score"],
+            )
+        check_fields(cloud, expected, pid)
         return
-    if extended(workflow):
+    if "brs_version" in attack:
+        check_fields(attack, {"brs_version": BRS_VERSION, "brs_basis": BRS_BASIS}, pid)
+    if extended(workflow) or "brs_version" in attack:
         score, normalized = compute_brs_components(
             attack["max_loss_before_cents"],
             attack["business_params"]["budget_cap_cents"],
