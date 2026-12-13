@@ -1,5 +1,13 @@
 # BreakPoint · 商业规则混沌免疫场
 
+一件 100 元的凑单商品退了，原来的满减、会员折扣和直播券该怎么算？BreakPoint 在活动上线前用合成订单验证促销规则，找出可能导致亏损的条款，再用原订单复测修改效果。
+
+**[下载初赛演示视频](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/download/v1.5.2/BreakPoint-v1.5.2-demo-zh.mp4)** · 中文旁白与字幕 · 04:17 · 1080p · 56.4 MB　[查看章节和实测结果](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/tag/v1.5.2)
+
+<a href="https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/download/v1.5.2/BreakPoint-v1.5.2-demo-zh.mp4"><img src="docs/images/agentarts-demo-v152.jpg" width="640" alt="下载初赛演示视频。画面展示华为云 AgentArts 的解析节点、四条促销规则与 23 个节点的执行进度"></a>
+
+从 **00:36** 查看 AgentArts 编排，**01:25** 跟随一笔订单核对退款，**02:51** 查看分批退货的两轮修补，**03:35** 查看风险评分与报告导出。
+
 **v1.5.2 交付**　[验收总表](docs/delivery_v152.md) · [方案与架构](docs/BreakPoint_商业规则混沌免疫场_方案说明.md) · [独立模型复核与真实语料](docs/model_review.md)。[五次真实模型试运行](docs/delivery_v152.md#云端五角色复测)包括主例复跑、高成本转人工、分批退货及最低实付。另见[扩展画布的真实条款拟稿及退回原因](docs/model_review.md#扩展画布中的五项真实决策)。公网指挥台在两个时段通过 24 和 30 组本机采样。北京四的 Linux 客户端调整测试时限后完成[三轮跨区复测](docs/delivery_v152.md#跨区客户端)。
 
 BreakPoint is a deterministic multi-agent promotion-rule attack, patch-generation, and bounded-retest verification system designed for Huawei Cloud AgentArts.
