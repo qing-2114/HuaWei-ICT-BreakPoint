@@ -26,6 +26,8 @@ def create_app(
     runtime: str,
     dist: Path = DIST,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    port: int = PORT,
 ) -> FastAPI:
     if not RUNTIME.fullmatch(runtime):
         raise ValueError("请将 BREAKPOINT_CONSOLE_URL 设为指挥台的 HTTPS 运行时调用地址")
@@ -47,7 +49,7 @@ def create_app(
     @app.post("/v1/{path:path}")
     async def gateway(request: Request):
         origin = request.headers.get("origin")
-        if origin and origin != f"http://127.0.0.1:{PORT}":
+        if origin and origin != f"http://127.0.0.1:{port}":
             return Response(status_code=403)
         if request.headers.get("sec-fetch-site") not in (None, "none", "same-origin"):
             return Response(status_code=403)

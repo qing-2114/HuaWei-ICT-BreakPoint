@@ -143,15 +143,17 @@ class SnapshotTests(unittest.TestCase):
             query = {"scenario_id": "stable", "rule_version": "v1", "request": request}
             state = guard({"payload": json.dumps(query)})["state"]
             for order in itertools.permutations(hits):
-                prepared = prepare({"state": state, "hits": order + (order[0],)})
+                prepared = prepare({"state": state, "hits": (*order, order[0])})
                 reference = reference or prepared["task"]
                 self.assertEqual(prepared["task"], reference)
         task = json.loads(reference)
         self.assertEqual(list(task["terms"]), sorted(catalog))
-        self.assertEqual([r["rule_id"] for r in task["clauses"]], ["R1","R2","R3","R4"])
-        self.assertTrue(all(set(r) == {"text","rule_id"} for r in task["clauses"]))
-        self.assertEqual(mock_vote("node_parser", reference)["types"],
-                         ["threshold_off", "member_rate", "coupon", "refund"])
+        self.assertEqual([r["rule_id"] for r in task["clauses"]], ["R1", "R2", "R3", "R4"])
+        self.assertTrue(all(set(r) == {"text", "rule_id"} for r in task["clauses"]))
+        self.assertEqual(
+            mock_vote("node_parser", reference)["types"],
+            ["threshold_off", "member_rate", "coupon", "refund"],
+        )
 
     def test_parser_vote_diagnostics_do_not_accept_ambiguous_labels(self):
         for vote, reason in [

@@ -169,3 +169,12 @@ def test_remote_workflow_requires_operator(monkeypatch, path):
             assert send(path, headers={name: key}).status_code == (
                 401 if len(key) < 32 else 404 if path.endswith("example") else 422
             )
+
+
+def test_dynamic_demo_origin(tmp_path):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"status": "ok"}))
+    app = create_app(RUNTIME, tmp_path, transport, port=12345)
+    base = "http://127.0.0.1:12345"
+    with TestClient(app, base_url=base) as client:
+        assert client.get("/health", headers={"origin": ORIGIN}).status_code == 403
+        assert client.get("/health", headers={"origin": base}).status_code == 200
