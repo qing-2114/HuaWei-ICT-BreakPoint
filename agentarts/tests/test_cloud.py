@@ -490,6 +490,29 @@ class SnapshotTests(unittest.TestCase):
                 self.assertFalse(report["vulnerabilities"])
                 self.assertEqual(report["status"], "needs_review")
 
+    def test_retest_vote_separates_boundary_loss_from_rule_violation(self):
+        with mock.patch(__name__ + ".mock_vote", wraps=mock_vote) as votes:
+            report = self.targeted(
+                "满300减50；优惠券40元；零实付边界。",
+                {"boundary": {"min_paid_cents": 100, "enforced": False}},
+            )
+            self.replay(req["raw_rule_text"])
+        floor, standard = [
+            json.loads(call.args[1])
+            for call in votes.call_args_list
+            if call.args[0] == "node_retest"
+        ]
+        self.assertFalse(floor["require_zero_loss"])
+        self.assertTrue(standard["require_zero_loss"])
+        self.assertTrue(floor["verification"]["retest_passed"])
+        self.assertNotIn("calculation_trace", floor["verification"])
+        self.assertEqual(floor["after"]["merchant_loss_cents"], 2301)
+        self.assertEqual(floor["after"]["exploit_gain_cents"], 0)
+        self.assertFalse(floor["after"]["rule_violation"])
+        self.assertFalse(floor["after"]["rounding_exceeded"])
+        for row in report["rounds"][-1]["results"]:
+            self.assertTrue(row["verification"]["calculation_trace"])
+
     def test_signed_rounding_and_tolerance(self):
         for rate, total, probe, delta, price in (
             ("88", 30002, 30003, 1, 23234),

@@ -423,7 +423,11 @@ if d['status']=='running':
     risk=calculate_risk_metrics(dict(loss_before_cents=d['max_loss_before_cents'],loss_after_cents=exp['max_loss_cents']))
     d['tool_trace'].extend(['estimate_financial_exposure','calculate_risk_metrics'])
     d.update(brs_score_after=risk['brs_score'],exposure_reduction_rate=risk['exposure_reduction_rate'] if d['max_loss_before_cents'] else None,ux_preservation_score=d['verification']['ux_preservation_score'])
-    task=pack(dict(verification=d['verification'],rounds=len(d['rounds']),after=d['simulation_after'],extended=bool(d.get('extended'))))
+    v=d['verification']
+    rows=d['rounds'][-1]['results']
+    verification={k:v[k] for k in ('patch_effective','retest_passed','remaining_attack_paths','ux_preservation_score')}
+    after=dict(exploit_gain_cents=max(x['simulation']['exploit_gain_cents'] for x in rows),merchant_loss_cents=v['post_patch_loss_cents'],rule_violation=any(x['simulation'].get('rule_violation',False) for x in rows),rounding_exceeded=any(x['simulation'].get('rounding_exceeded',False) for x in rows))
+    task=pack(dict(verification=verification,after=after,require_zero_loss=not d.get('extended',False)))
 return {'state':pack(d),'task':task}
 """)
 final = body("""
