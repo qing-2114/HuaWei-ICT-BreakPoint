@@ -226,15 +226,14 @@ def audit(trials, evidence):
     return dict(counts)
 
 
-def verify_files(archive, dist):
+def verified_archive(archive, dist):
     manifest = Path(__file__).with_name("v1.5.1.sha256").read_text(encoding="utf-8")
     data = {}
     for line in manifest.splitlines():
         digest, name = line.split("  ")
         raw = (archive / name).read_bytes()
         require(hashlib.sha256(raw).hexdigest() == digest, name)
-        if name.endswith(".json"):
-            data[name] = raw
+        data[name] = raw
     evidence = json.loads(data["v1.5.1-云端验收证据.json"])
     raw = data["v1.5.1-画布逐计划原文.json"]
     require(hashlib.sha256(raw).hexdigest() == evidence["workflow_results_sha256"], "digest")
@@ -244,7 +243,13 @@ def verify_files(archive, dist):
         if p.is_file() and p.suffix in {".html", ".css", ".js"}
     }
     compare(assets, {k: v["sha256"] for k, v in evidence["assets"].items()}, "frontend")
-    return audit(json.loads(raw), evidence)
+    trials = json.loads(raw)
+    counts = audit(trials, evidence)
+    return trials, counts, data["v1.5.1-验收矩阵.md"].decode("utf-8")
+
+
+def verify_files(archive, dist):
+    return verified_archive(archive, dist)[1]
 
 
 def main():
