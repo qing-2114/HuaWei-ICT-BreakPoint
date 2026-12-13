@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PRECHECK = {
-    "README.md": "ddfddd8b7c0b97cb140151247caed840f75b909c69ea2b2a19afd4ab5c713719",
+    "README.md": "8807edbc2ecbb5d5828abd8335dc16c54cad7717a914eda3ffa0d616eca15213",
     "check.py": "e7f6719df366c00226a7e209959246fd7f6aec360e67188df6e7ffddc56e40fe",
     "runs.json": "fd2f1c9db44f7b97b0bfbca15ec2585f61772a9993d4c028db0295f37536baec",
     "system.txt": "b4c4377590ed9cef99d2d29202b8d36e467d68f615a7d6ffc27bd4b6c0692dcc",

@@ -1,6 +1,12 @@
 # 三方联调决策清单
 
-基线 `244b40d`。顺的[前端](../../frontend/src/api.js)已改为直接调用清的[计算 API](../../src/breakpoint_api/main.py)。当前页面固定使用仓库 examples，默认超时 30 秒，支持两类 422 detail。Roxy 的[报告投影](../workflow/api.py)与[独立云端画布](../cloud/README.md)尚未接入页面。
+## v1.5.2 交接结论
+
+指挥台以 /api/v1/chaos/jobs 提交任务，按调用范围取快照。生产桥接核验 SSE 终态，再按计划和轮次比对独立 MCP 回执。主例导出显示 48.55 → 10、正常样本 4/5。工作流临时实例已撤下。详见[接口契约](../../docs/api-contract.md)和[验收总表](../../docs/delivery_v152.md)。
+
+## 历史设计议题
+
+基线 `244b40d`。顺的[前端](../../frontend/src/api.js)已改为直接调用清的[计算 API](../../src/breakpoint_api/main.py)。当时页面固定使用仓库 examples，默认超时 30 秒，支持两类 422 detail。Roxy 的[报告投影](../workflow/api.py)与[独立云端画布](../cloud/README.md)尚未接入页面。
 
 ## 先确定两次调用的边界
 
@@ -18,11 +24,11 @@
 
 以下展示字段均为拟议接口。
 
-| 字段 | 清的计算口径 | Roxy 与顺的映射及待办 |
+| 字段 | 清的计算口径 | Roxy 与顺的当时的映射议题 |
 | --- | --- | --- |
 | 价格、折扣与退款 | `unit_price`、`cost`、`threshold`、`discount`、`amount` 均为整数分，`rate_bps` 为支付比例。满减 → 会员折扣 → 券，按整数半入舍入，只支持 `partial_refund` | 保留工具原字段。输出金额使用 `_cents`，净额和利润可负。真实工具不接收未声明的策略、种子或版本字段 |
 | 风险与证据 | 攻击 API 以 `exploit_gain_cents > 0` 标记 verified | 主流程另要求有效部分退货、正商家损失及完整 SIM、EST 证据。三方需确认“有套利收益但商家未亏损”的展示分类。保留原始 `attack_plans`，候选 `candidates` 与已确认 `vulnerabilities` 按计划互斥 |
-| 风险卡和调查建议 | 工具无标题、评级、缺项文案或补丁 | `evidence.request/result` 映射到 `proof.input/output`，前提合并为 `precondition`。当前投影将已证实的亏损路径显示为 high，候选为 medium，待顺确认。历史界面只遍历 `vulnerabilities`，建议另渲染 `candidates`。目前 `missing_fields` 和结构化调查建议经模板渲染后进入 `unknowns` |
+| 风险卡和调查建议 | 工具无标题、评级、缺项文案或补丁 | `evidence.request/result` 映射到 `proof.input/output`，前提合并为 `precondition`。当前投影将已证实的亏损路径显示为 high，候选为 medium，当时由顺核对。历史界面只遍历 `vulnerabilities`，建议另渲染 `candidates`。目前 `missing_fields` 和结构化调查建议经模板渲染后进入 `unknowns` |
 | 模拟敞口 | [主案例](../../examples/main_case.json)取套利收益 3300 分作 `loss_per_order_cents`，单笔商家亏损另为 1200 分。输出 `hourly_series`、`simulation_parameters`、`estimate_type`、`assumptions` | 补丁前后以同一预算、种子、单量、难度、时长和次数分别模拟。各小时累计最大值投影为 `hourly_loss_curve_before/after` 整数数组。清、顺需确认展示标题、主指标口径及 P50/P95 的显示位置 |
 | 预算 | `has_budget_cap=false` 时请求省略 `budget_cap_cents`，回显值为 null。启用时 0 表示零额度 | 历史表单固定提交预算金额。当前工作流按原文“预算无上限”等明确措辞关闭模拟上限。建议三方增加独立布尔开关，区分未知、无上限、零额度和实时已耗尽 |
 | 复测与 UX | `post_patch_loss_cents` 为复测单笔商家亏损。残留路径标识为 `refund_sku`。正式基准以实付、退款均保持不变判保留 | 通过原订单关联 `plan_id`，拟返回 `remaining_vulnerabilities` 风险对象数组。外层展开 `patch_effective`、`normal_user_scenarios_total/preserved`、`ux_preservation_score`。只有版本演进、证据完整、补丁有效、复测通过、零残留且 UX ≥ 0.80 才显示通过 |

@@ -34,31 +34,39 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertCountEqual(expected, rows("## 历史基线"))
 
     def test_no_scope_expansion_from_visible_nodes(self):
-        recorded = {"开始 → 大模型 → 结束", "试运行调用详情"}
-        pending = {
-            "多 Agent 与工作流编排",
-            "MCP 节点",
-            "HTTP 请求节点",
-            "知识检索节点",
-            "条件判断",
-            "有界循环",
-            "代码节点",
-            "InvokeRuntime API 鉴权",
-            "流式响应",
-            "异步调用",
-            "网页发布与有效期",
-            "Trace 导出",
-            "工作流 DSL 导入",
+        scopes = {
+            "历史预检": {"开始 → 大模型 → 结束", "试运行调用详情"},
+            "生产归档": {
+                "多 Agent 与工作流编排",
+                "知识检索节点",
+                "代码节点",
+                "InvokeRuntime API 鉴权",
+                "流式响应",
+            },
+            "导出核对": {"工作流 DSL 导入"},
+            "代码逻辑": {"条件判断", "有界循环"},
+            "桥接层": {"MCP 节点", "HTTP 请求节点", "异步调用"},
+            "自研指挥台": {"网页发布与有效期"},
+            "应用归档": {"Trace 导出"},
         }
+        expected = {name: scope for scope, names in scopes.items() for name in names}
         entries = rows("## 逐项核验")
-        self.assertCountEqual(recorded | pending, [row[0] for row in entries])
-        for name, state, check, fallback in entries:
+        self.assertCountEqual(expected.keys(), [row[0] for row in entries])
+        graph = json.loads((ROOT / "cloud/workflow.json").read_text(encoding="utf-8"))
+        kinds = [n["type"] for n in graph]
+        self.assertEqual(set(kinds), {"Start", "End", "Code", "LLM", "KnowledgeRepo"})
+        units = {
+            "多 Agent 与工作流编排": ("LLM", " LLM"),
+            "代码节点": ("Code", " Python"),
+            "知识检索节点": ("KnowledgeRepo", "检索"),
+        }
+        for name, scope, result, limit in entries:
             with self.subTest(capability=name):
-                self.assertTrue(check and fallback)
-                if name in recorded:
-                    self.assertIn("已控制台" + "实测", state)
-                else:
-                    self.assertIn(state, ("待控制台实测", "待控制台实测，待与清联调"))
+                self.assertTrue(result and limit)
+                self.assertEqual(scope, expected[name])
+                if name in units:
+                    kind, unit = units[name]
+                    self.assertIn(f"{kinds.count(kind)} 个{unit}", result)
 
     def test_workflow_import_is_read_only_observation(self):
         observations = MATRIX.split("### 本次 Safari 只读核对")[1].split("## 逐项核验")[0]

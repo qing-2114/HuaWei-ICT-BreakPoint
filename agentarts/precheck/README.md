@@ -1,4 +1,6 @@
-# BreakPoint 规则预检
+# BreakPoint 规则预检 · 2026 年 12 月 12 日历史基线
+
+本页仅复现早期草稿。当前参赛应用的 23 节点、三库、五角色与独立 MCP 证据见[交付核对](../../docs/delivery_v152.md)。
 
 用于在接入计算工具前检查促销条款，给清和顺提供可复用的输入与预检结果。当前草稿把 Parser 和 Red 合并在一次模型调用中。任何候选项都需要进一步验证。
 
@@ -34,6 +36,6 @@ python3 agentarts/precheck/check.py --case mixed --output result.json
 ## 联调边界
 
 - 建议后端把 `raw_rule_text` 映射到 `query`，从最终输出解析 JSON 并校验。由后端保管 `scenario_id`、规则版本和原文映射。当前 R1、R2 等编号只在本次解析结果内有效，跨版本不可直接按编号匹配。
-- 前端将 `candidates` 展示为待验证测试。未接 MCP 时 `vulnerabilities`、`blue_patches` 为空，`retest_status` 为 `not_run`。未测算金额不应显示为零损失。
-- 画布可见 mcp、HTTP请求、知识检索、判断、循环、代码、工作流节点。本次未配置这些节点。待清提供可达的 MCP 测试服务与参数示例后，先验证一条模拟订单，再接入 Judge、Blue、Retest 和最多两轮的复测逻辑。
+- 前端将 `candidates` 展示为缺少证据的候选计划。未接 MCP 时 `vulnerabilities`、`blue_patches` 为空，`retest_status` 为 `not_run`。未测算金额不应显示为零损失。
+- 画布可见 mcp、HTTP请求、知识检索、判断、循环、代码、工作流节点。本次未配置这些节点。独立的促销规则审计工作流后来增加了订单模拟、Judge、Blue、Retest 和最多两轮的复测。
 - 未验证知识库召回、外部 API 鉴权、网页发布和真实后端调用。未提交云端版本。这里的输出是预检中间结果，三方尚未冻结正式接口。

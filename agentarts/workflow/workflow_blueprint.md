@@ -1,6 +1,6 @@
 # AgentArts 五角色工作流搭建手册 · 2.0
 
-[v1.5.1 审查](../../docs/review_v1.5.1.md) · 本手册保留离线蓝图。已发布画布的 Parser 独立分类、证据冲突终止及回导方法见[画布同步说明](../cloud/README.md)。
+[v1.5.2 审查](../../docs/review_v1.5.2.md) · 本手册保留离线蓝图。已发布画布的 Parser 独立分类、证据冲突终止及回导方法见[画布同步说明](../cloud/README.md)。
 
 按[编排规格](workflow_spec.json)在西南-贵阳一的独立任务型测试草稿中手工配置，保留[原预检](../precheck/README.md)。规格的 `LOCAL_BLUEPRINT_ONLY` 标记表示仅供搭建和核对，请勿作为平台 DSL 导入。字段以[项目契约](../contracts/breakpoint.schema.json)为准，行为可用[本地执行器](offline_runner.py)复核。
 
@@ -57,7 +57,7 @@ Decision 的终止分支及任一业务节点的异常出口 → Report → End
 | --- | --- |
 | `scenario_id`、`rule_version` | `Start.scenario_id`、`Start.rule_version`。主案例读取[正式输入](../../examples/main_case.json)的 `promo-demo-001`、`v1`，配合[业务请求](../benchmarks/main_case.json) |
 | `random_seed`、`business_params` | `Start.request.random_seed`、`Start.request.business_params`。缺少合法值时保留 `"N/A"` 并拒绝输入 |
-| `context.source`、`context.trace_ref` | 受信执行器判定来源。按 `TRACE_PREFIX[state.context.source] + Start.scenario_id` 赋值，真实引擎使用 `local:`，受控替身使用 `test:`。远程来源的契约与身份核验仍待联调 |
+| `context.source`、`context.trace_ref` | 受信执行器判定来源。按 `TRACE_PREFIX[state.context.source] + Start.scenario_id` 赋值，真实引擎使用 `local:`，受控替身使用 `test:`。远端来源由 v1.5.2 服务端桥接与回执链独立核对 |
 | `normal_user_scenarios`、`baseline_digest` | `rows = config.baseline.scenarios`。先调用 `check_normal(rows)`，通过后分别赋 `pairs(rows)` 和 `digest(rows)` |
 | `brs_basis`、`brs_components` | 服务端显式传入分项时用 `provided` 和 `components(parts)`。未传且请求等于主案例时用 `demo` 和[演示分项](../benchmarks/demo_brs.json)。其余用 `"N/A"` 和 `components({})`。评分输入先供工具和 Judge 使用，裁决成功后才发布 |
 | `search_text` | `Start.request.raw_rule_text + " "`。Parser 成功后再追加缺项名 |
