@@ -1377,3 +1377,112 @@ def test_verify_failure_has_plan_and_field(canvas_cases):
             assert result["error"]["code"] == "INVALID_INPUT"
             assert result["error"]["plan_id"] == "user_R3"
             assert "items[0].unit_price" in result["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("clause", "limit", "used", "unit", "need", "balance", "violation"),
+    [
+        ("限用一次", 1, 0, "uses", 1, 0, False),
+        ("限用一次", 1, 1, "uses", 1, -1, True),
+        ("限用5次", 5, 1, "uses", 1, 3, False),
+        ("限用5次", 5, 4, "uses", 1, 0, False),
+        ("限用5次", 5, 5, "uses", 1, -1, True),
+        ("限购5件", 5, 1, "items", 5, -1, True),
+    ],
+)
+def test_usage_units_and_valid_customers(
+    canvas_cases, clause, limit, used, unit, need, balance, violation
+):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+    from breakpoint_mcp.promo import simulate_promo_exploit
+
+    body = dict(
+        canvas_cases["promo-mixed-check"][0],
+        raw_rule_text=f"满300减50；会员88折；每位用户{clause}。",
+        synthetic_state={
+            "user": {"used": used, "limit": limit, "window_days": 7, "enforced": False}
+        },
+    )
+    raw = replay_body(body)
+    assert bool(raw["vulnerabilities"]) == violation
+    for mode in ("local_mcp", "agentarts_cloud"):
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            a = runner.run_attack(dict(body, execution_mode=mode))
+        assert a["can_retest"] == violation
+        assert bool(a["vulnerabilities"]) == violation
+        order = a["attack_plans"][0]["simulate_promo_exploit"]
+        result = simulate_promo_exploit(order)
+        assert result["ledger"][0] == {
+            "unit": unit,
+            "available": limit - used,
+            "requested": need,
+            "debit": need,
+            "balance": balance,
+        }
+        fixed = simulate_promo_exploit(dict(order, state=dict(order["state"], enforced=True)))
+        assert fixed["final_paid_cents"] == (40000 if violation else 30800)
+        assert fixed["ledger"][0]["balance"] == (limit - used if violation else balance)
+        if violation:
+            r = runner.run_retest(resubmit(a))
+            assert r["retest_status"] == "passed" and r["ux_preservation_score"] == 1
+            if unit == "uses" and limit == 5:
+                pairs = r["rounds"][0]["results"][0]["verification_input"]["normal_user_scenarios"]
+                assert {0, 1, 4} <= {x["before"]["state"]["used"] for x in pairs}
+        else:
+            assert not a["blue_patches"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "reason", "detail"),
+    [
+        ("promo-budget-exhausted", "活动预算上限600000元", "CAP_MISMATCH", "条款60000000分"),
+        ("promo-budget-exhausted", "活动预算上限60万元", "CAP_MISMATCH", "表单50000000分"),
+        ("promo-gift-unreturned", "满250元送赠品", "GIFT_MISMATCH", "状态35000分"),
+        ("promo-gift-unreturned", "满250.50送赠品", "GIFT_MISMATCH", "条款25050分"),
+        ("promo-user-limit-violation", "每位用户限购3件", "LIMIT_MISMATCH", "限额"),
+        ("promo-user-limit-violation", "每位用户限用5", "UNCERTAIN_RULE", "上限"),
+        ("promo-user-limit-violation", "每位用户30天限用5次", "LIMIT_MISMATCH", "窗口"),
+    ],
+)
+def test_policy_conflict_blocks_retest(canvas_cases, name, text, reason, detail):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+    from breakpoint_api.presets import PRESETS
+
+    preset = next(p for p in PRESETS if p["id"] == name)
+    body = dict(
+        canvas_cases["promo-mixed-check"][0],
+        raw_rule_text=f"满300减50；会员88折；{text}。",
+        synthetic_state=preset["synthetic_state"],
+    )
+    raw = replay_body(body)
+    assert raw["status"] == "needs_review" and not raw["rounds"]
+    for mode in ("local_mcp", "agentarts_cloud"):
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            a = ChaosOrchestrator().run_attack(dict(body, execution_mode=mode))
+        assert a["status"] == "needs_review" and not a["can_retest"]
+        assert not a["vulnerabilities"] and not a["blue_patches"]
+        assert a["candidates"][0]["missing_evidence_code"] == reason
+        assert detail in a["candidates"][0]["precondition"]
+
+
+def test_policy_conflict_keeps_other_evidence_without_signoff(canvas_cases):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    initial = canvas_cases["promo-mixed-check"][0]
+    body = dict(
+        initial,
+        raw_rule_text="满300减50；会员88折；每位用户限用5次；活动库存限量。",
+        synthetic_state=dict(
+            initial["synthetic_state"], user=dict(initial["synthetic_state"]["user"], unit="items")
+        ),
+    )
+    raw = replay_body(body)
+    assert raw["status"] == "needs_review" and not raw["rounds"]
+    for mode in ("local_mcp", "agentarts_cloud"):
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            a = ChaosOrchestrator().run_attack(dict(body, execution_mode=mode))
+        assert a["status"] == "needs_review" and not a["can_retest"]
+        assert [v["plan_id"] for v in a["vulnerabilities"]] == ["stock_R4"]
+        assert a["candidates"][0]["missing_evidence_code"] == "LIMIT_MISMATCH"
+        assert not a["blue_patches"]

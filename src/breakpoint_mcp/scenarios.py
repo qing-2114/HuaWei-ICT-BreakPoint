@@ -13,6 +13,7 @@ FIELDS = {
     "boundary": set(),
 }
 OPTIONAL_FIELDS = {
+    "user": {"unit"},
     "returns": {"quantities", "ratios_bps"},
     "boundary": {"min_paid_cents", "allow_negative_profit", "max_rounding_delta_cents"},
 }
@@ -47,7 +48,10 @@ def validate_state(action, state, *, partial=False):
     if action == "returns" and state.keys() >= BATCH_FIELDS:
         raise ValueError("provide either quantities or ratios_bps")
     for key, value in state.items():
-        if key in (
+        if key == "unit":
+            if value not in ("items", "uses"):
+                raise ValueError("user.unit must be items or uses")
+        elif key in (
             "enforced",
             "eligible",
             "in_scope",
@@ -182,11 +186,14 @@ def settle_gift(state, items, rules, gross, paid, trace):
 
 def check_entitlement(action, state, items, gross, paid, trace):
     benefit = gross - paid
+    unit = None
     if action in ("user", "claim"):
+        unit = state.get("unit", "items") if action == "user" else "claims"
         available = state["limit"] - state["used"]
-        need = sum(i["quantity"] for i in items) if action == "user" else 1
+        need = sum(i["quantity"] for i in items) if unit == "items" else 1
         trace.append(
-            f"used={state['used']}, limit={state['limit']}, window_days={state['window_days']}"
+            f"unit={unit}, used={state['used']}, limit={state['limit']}, "
+            f"window_days={state['window_days']}"
         )
     elif action in ("budget", "stock"):
         available = state["capacity"] - state["used"] - state["reserved"] + state["release"]
@@ -210,6 +217,7 @@ def check_entitlement(action, state, items, gross, paid, trace):
         charged,
         reference,
         {
+            **({"unit": unit} if unit else {}),
             "available": available,
             "requested": need,
             "debit": debit,
