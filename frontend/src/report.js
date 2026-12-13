@@ -1,3 +1,5 @@
+import { checkedReport } from './api.js'
+
 const value = n => n ?? 'N/A'
 const money = n => n == null ? 'N/A' : `¥${(n / 100).toFixed(2)}`
 const percent = n => n == null ? 'N/A' : `${+(n * 100).toFixed(2)}%`
@@ -14,7 +16,8 @@ function finding(v) {
   - MCP 证据：${line(v.proof?.tool)}，输入 ${line(JSON.stringify(v.proof?.input))}，输出 ${line(JSON.stringify(v.proof?.output))}`
 }
 
-export function markdown({ mode, input, attack, retest, error }) {
+export function markdown(state) {
+  const { mode, input, attack, retest, error } = checkedReport(state)
   if (mode === 'api') {
     const sections = apiSections(input, attack, retest)
     return ['# BreakPoint 促销规则评估报告', ...Object.entries(sections).map(([name, lines]) => `## ${name}\n\n${list(lines)}`), line(error || '')].join('\n\n')
@@ -66,15 +69,20 @@ ${line(r.retest_summary)}
 
 - BRS：${value(a.brs_score_before)} → ${value(r.brs_score_after)}
 - BRS 分项：${line(JSON.stringify(a.brs_components_before))} → ${line(JSON.stringify(r.brs_components_after))}
+- 单笔套利收益基数（分）：${value(a.simulation_params?.loss_per_order_cents)} → ${value(r.simulation_params?.loss_per_order_cents)}
 - 模拟敞口：${money(a.max_loss_before_cents)} → ${money(r.max_loss_after_cents)}，收敛率 ${percent(rate)}，精确基点 ${line(r.exposure_reduction_bps)}
 - 小时序列（分）：${value(a.hourly_loss_curve_before?.join(', '))} → ${value(r.hourly_loss_curve_after?.join(', '))}
 - 正常用户保留度：${percent(r.ux_preservation_score)}（${value(r.normal_user_scenarios_preserved)}/${value(r.normal_user_scenarios_total)}，MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}）
+
+## 逐轮验证证据
+
+${list(r.rounds, group => `${line(group.version)} · 残留 ${group.remaining.map(line).join('、') || '无'}\n${list(group.results, row => `${line(row.plan_id)} · ${line(row.patch.before_text)} → ${line(row.patch.after_text)} · 商家亏损 ${money(row.simulation.merchant_loss_cents)}\n  - ${line(JSON.stringify(row.verify_proof))}\n  - ${line(JSON.stringify(row.simulation_proof))}`)}`)}
 
 ## 未完成项与剩余风险
 
 ${[error, a.error?.code, r.error?.code, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean).map(line).join('；') || '无额外说明'}
 
-${r.remaining_vulnerabilities == null ? '剩余风险待确认' : list(r.remaining_vulnerabilities, finding)}
+${r.remaining_vulnerabilities == null ? '缺少残留明细' : r.remaining_vulnerabilities.length ? list(r.remaining_vulnerabilities, finding) : '已确认无残留'}
 `
 }
 

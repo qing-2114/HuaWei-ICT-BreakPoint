@@ -1,5 +1,5 @@
 import { bind, read, render, renderPresets, setInput } from './ui.js'
-import { chaosBenchmark, chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from './api.js'
+import { checkedReport, retestRequest, chaosBenchmark, chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from './api.js'
 import { markdown } from './report.js'
 import assessment from '../../examples/main_case.json'
 import verification from '../../examples/retest_case.json'
@@ -136,26 +136,12 @@ async function execute(action) {
         })
         : await chaosRequest('attack', payload, base, 60000, callerScope)
     } else {
-      const activePatches = state.retest?.blue_patches?.length
-        ? state.retest.blue_patches
-        : state.attack.blue_patches
-      const roundSeq = (state.retest?.retry_count ?? 0) + 1
-      const retestBody = {
-        scenario_id: state.attack.scenario_id,
-        original_rule_version: state.attack.rule_version,
-        patches: activePatches.map(p => ({
-          ...(p.plan_id ? { plan_id: p.plan_id } : {}),
-          target_rule_id: p.target_rule_id,
-          after_text: p.after_text
-        })),
-        random_seed: state.attack.random_seed,
-        idempotency_key: `${state.attack.scenario_id}-r${roundSeq}`
-      }
+      const retestBody = retestRequest(state.attack, state.retest)
       response = mode === 'agentarts'
         ? await chaosJob('retest', retestBody, base, { scope: callerScope })
         : await chaosRequest('retest', retestBody, base, 60000, callerScope)
     }
-    state[action] = response
+    state = checkedReport({ ...state, [action]: response })
   } catch (error) {
     state.error = error.message
   } finally {
@@ -164,7 +150,11 @@ async function execute(action) {
 }
 
 function download(format) {
-  if (format === 'print') return window.print()
+  state = checkedReport(state)
+  if (format === 'print') {
+    render(state)
+    return window.print()
+  }
   const json = format === 'json'
   const report = { ...state, exposure_basis: '参数化模拟，非实际损失' }
   if (state.mode === 'api' && state.retest) report.retest_input = verification

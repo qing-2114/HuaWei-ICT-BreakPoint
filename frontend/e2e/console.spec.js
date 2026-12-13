@@ -142,3 +142,38 @@ test('同步计算 API v1 固定案例与错误恢复', async ({ page }) => {
   await page.click('#run')
   await expect(page.locator('#error')).toContainText('404')
 })
+
+test('证据异常时页面、打印视图和导出禁止签收', async ({ page }) => {
+  test.setTimeout(90000)
+  const mutations = [
+    a => { delete a.vulnerabilities[0].proof.input },
+    a => { a.vulnerabilities[0].proof.output.merchant_loss_cents++ },
+    a => { a.vulnerabilities[0].rule_id = 'R999' },
+    a => { a.vulnerabilities[0].proof.output = a.vulnerabilities[1].proof.output },
+    r => { Object.assign(r.verification, { retest_passed: false, remaining_attack_paths: ['refund'], post_patch_loss_cents: 1200 }) },
+    r => { r.normal_user_scenarios_preserved = 3 }
+  ]
+  for (const [index, mutate] of mutations.entries()) {
+    const target = index < 4 ? 'attack' : 'retest'
+    await page.selectOption('#preset', index === 3 ? 'promo-mixed-check' : 'promo-demo-001')
+    await page.route('**/api/v1/chaos/' + target, async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      mutate(json)
+      await route.fulfill({ response, json })
+    }, { times: 1 })
+    await page.click('#run')
+    if (target === 'retest') await page.click('#retest')
+    await expect(page.locator('#status')).toHaveText('执行失败')
+    await expect(page.locator('#error')).toContainText('不一致')
+    await page.emulateMedia({ media: 'print' })
+    await expect(page.locator('body')).not.toContainText('复测通过')
+    await page.emulateMedia({ media: 'screen' })
+    if (target === 'attack') {
+      for (const format of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + format + ']')).toBeDisabled()
+    } else {
+      expect(await save(page, 'md')).not.toContain('复测：通过')
+      expect(await save(page, 'json')).not.toContain('"passed"')
+    }
+  }
+})

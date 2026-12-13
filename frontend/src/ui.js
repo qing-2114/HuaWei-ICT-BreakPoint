@@ -1,4 +1,5 @@
 import preset from '../../examples/main_case.json' with { type: 'json' }
+import { checkedReport } from './api.js'
 import { apiSections } from './report.js'
 
 const el = id => document.getElementById(id)
@@ -128,14 +129,15 @@ function feed(a, r, verdict) {
   if (!a) return ''
   const activePatches = r?.blue_patches?.length ? r.blue_patches : a.blue_patches
   const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
-  const roundLabel = r?.retry_count != null ? ` · 轮次 ${r.retry_count}/${r.max_rounds ?? 2}` : ''
+  const roundLabel = r?.round_count != null ? ` · 轮次 ${r.round_count}/${r.max_rounds ?? 2}` : ''
   const modeTag = r?.retest_mode === 'cloud_verified_replay'
     ? ` ${badge('查看已完成复测', 'good')}`
     : r?.retest_mode === 'local_reverified_after_edit'
       ? ` ${badge('修改后本地重算复测', 'medium')}`
       : ''
   const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}${modeTag}${escape(roundLabel)}</h3>
-    <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${escape(r.remaining_vulnerabilities?.length)}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}` : ''
+    <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${r.remaining_vulnerabilities == null ? '缺少残留明细' : r.remaining_vulnerabilities.length || '已确认无残留'}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}
+    ${r.rounds?.map(group => group.results.map(row => `<details><summary>${escape(group.version)} · ${escape(row.plan_id)} · 商家亏损 ${money(row.simulation.merchant_loss_cents)}</summary><pre>${escape(JSON.stringify({ patch: row.patch, verify: row.verify_proof, simulation: row.simulation_proof }, null, 2))}</pre></details>`).join('')).join('') ?? ''}` : ''
   const errorBox = (r?.error || a.error) ? `<article class="high"><strong>${escape((r?.error || a.error).code)}</strong><p>${escape((r?.error || a.error).message || '流程终止或转人工复核')}</p></article>` : ''
   const candidates = a.candidates?.length ? `<h3>候选风险（未证实）</h3>${a.candidates.map(finding).join('')}` : ''
   const metaTags = [a.source, a.scenario_id, `${a.rule_version}${r ? ` → ${r.rule_version}` : ''}`, a.trace_ref].filter(Boolean)
@@ -168,6 +170,7 @@ function metrics(a, r) {
   return `${row('BRS 风险分', '补丁前', '补丁后')}${row('总分 / 100', a?.brs_score_before, r?.brs_score_after)}
     <details><summary>分项与权重</summary>${Object.entries(parts).map(([key, name]) => row(name, a?.brs_components_before?.[key], r?.brs_components_after?.[key])).join('')}</details>
     <h3>模拟资金敞口</h3><p>${escape(a?.disclaimer || '按参数估算，不代表实际损失')}</p>
+    ${a?.loss_source ? row('单笔套利收益', money(a.simulation_params?.loss_per_order_cents), money(r?.simulation_params?.loss_per_order_cents)) : ''}
     ${curve(a?.hourly_loss_curve_before ?? [], r?.hourly_loss_curve_after ?? [])}
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
@@ -237,7 +240,8 @@ function renderBenchmark(data) {
     <details><summary>展开 ${data.preset_count} 组基准明细</summary>${rows}</details>`
 }
 
-export function render({ mode, input, attack: a, retest: r, error, progress, runtimeInfo, benchmark }) {
+export function render(state) {
+  const { mode, input, attack: a, retest: r, error, progress, runtimeInfo, benchmark } = checkedReport(state)
   const busy = Boolean(progress)
   const isApi = mode === 'api'
   const isMock = mode === 'mock'

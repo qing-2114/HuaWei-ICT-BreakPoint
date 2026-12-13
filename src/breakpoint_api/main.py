@@ -152,7 +152,12 @@ def chaos_job_attack(payload: dict, x_caller_scope: str | None = Header(default=
 
 @app.post("/api/v1/chaos/jobs/retest")
 def chaos_job_retest(payload: dict, x_caller_scope: str | None = Header(default=None)):
-    return orchestrator.submit_job("retest", payload, caller_scope=_caller(x_caller_scope))
+    try:
+        return orchestrator.submit_job("retest", payload, caller_scope=_caller(x_caller_scope))
+    except OrchestratorError as error:
+        raise HTTPException(
+            status_code=error.status_code, detail={"code": error.code, "message": error.message}
+        ) from error
 
 
 @app.get("/api/v1/chaos/jobs/{job_id}")

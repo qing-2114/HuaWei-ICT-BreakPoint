@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from '../src/api.js'
+import { validateReductionBps, checkedReport, retestRequest, chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from '../src/api.js'
 import { markdown } from '../src/report.js'
-import { attack, retest } from '../src/mock.js'
+import { attack, retest, example } from '../src/mock.js'
 import main from '../../examples/main_case.json' with { type: 'json' }
 import patch from '../../examples/retest_case.json' with { type: 'json' }
 
@@ -108,26 +108,7 @@ test('UX 未达标保留需复核状态，拒绝伪通过、版本或剩余风�
 })
 
 test('chaos 工作流端点、预置列表、运行状态、异步轮询与大基点精度校验', async t => {
-  const chaosAttack = {
-    scenario_id: 'bp-1',
-    rule_version: 'v1',
-    status: 'completed',
-    vulnerabilities: [{ plan_id: 'p1', rule_id: 'R4', status: 'verified' }],
-    candidates: [{ plan_id: 'p2', rule_id: 'R5', status: 'candidate' }],
-    max_loss_before_cents: 8764800
-  }
-  const chaosRetest = {
-    scenario_id: 'bp-1',
-    original_rule_version: 'v1',
-    rule_version: 'v2',
-    status: 'completed',
-    retest_status: 'passed',
-    patch_effective: true,
-    ux_preservation_score: 0.8,
-    ux_threshold: 0.8,
-    max_loss_after_cents: 0,
-    exposure_reduction_bps: '-9999999999999990000'
-  }
+  const { attack: chaosAttack, retest: chaosRetest } = validReport()
   const fakePass = { ...chaosRetest, ux_preservation_score: 0.6 }
   const overlap = { ...chaosAttack, candidates: [{ plan_id: 'p1', rule_id: 'R4', status: 'candidate' }] }
   const { base } = await server(t, [
@@ -146,7 +127,7 @@ test('chaos 工作流端点、预置列表、运行状态、异步轮询与大�
   const st = await chaosRuntimeStatus(base)
   assert.equal(st.local_mcp.ready, true)
   assert.deepEqual(await chaosRequest('attack', { raw_rule_text: '满300减50' }, base), chaosAttack)
-  const retestBody = { scenario_id: 'bp-1', original_rule_version: 'v1', patches: [], random_seed: 1 }
+  const retestBody = retestRequest(chaosAttack)
   assert.deepEqual(await chaosRequest('retest', retestBody, base), chaosRetest)
   const seen = []
   const polled = await chaosJob('attack', { raw_rule_text: '满300减50' }, base, {
@@ -191,8 +172,80 @@ test('报告保留来源、假设、证据、版本、状态和错误，零基�
     error: ''
   })
   assert.ok(cloudMd.includes('AGENTARTS\\_CLOUD'))
-  assert.ok(cloudMd.includes('10000'))
+  assert.ok(cloudMd.includes('需人工复核'))
+  assert.ok(cloudMd.includes('缺少残留明细'))
+  assert.ok(!cloudMd.includes('复测：通过'))
   assert.ok(cloudMd.includes('限购缺失'))
   assert.ok(cloudMd.includes('缺少复算输入'))
   assert.ok(cloudMd.includes('查看已完成复测'))
+})
+
+function validReport() {
+  const before = main.calculation
+  const after = patch.verification.attack_after
+  const params = { ...main.exposure, loss_per_order_cents: 3300 }
+  const plan = { plan_id: 'p1', rule_id: 'R4', steps: ['退货'], simulate_promo_exploit: before }
+  const proposal = { plan_id: 'p1', target_rule_id: 'R4', before_text: '部分退货', after_text: '重算', suggestion_id: 's1', suggestion_version: 'v2' }
+  const sim = { merchant_loss_cents: 0, exploit_gain_cents: 0 }
+  const shared = { scenario_id: 'bp-1', attack_snapshot_id: 'snap', status: 'completed', random_seed: 1,
+    evidence_verified: true, loss_source: 'exploit_gain_cents', max_loss_before_cents: 8764800,
+    hourly_loss_curve_before: Array(24).fill(8764800) }
+  const row = { plan_id: 'p1', rule_id: 'R4', patch: proposal, before, after, simulation: sim, verification,
+    verify_proof: { tool: 'verify_rule_patch', input: patch.verification, output: verification },
+    simulation_proof: { tool: 'simulate_promo_exploit', input: after, output: sim } }
+  return JSON.parse(JSON.stringify({ mode: 'chaos', input: example,
+    attack: { ...shared, rule_version: 'v1', can_retest: true, blue_patches: [proposal], parsed_rules: [{ rule_id: 'R4' }],
+      simulation_params: params, candidates: [{ plan_id: 'p2', rule_id: 'R5', status: 'candidate' }],
+      vulnerabilities: [{ ...plan, status: 'verified', evidence_complete: true, plan_snapshot: plan, recalculated: result,
+        proof: { tool: 'simulate_promo_exploit', input: before, output: result } }] },
+    retest: { ...shared, ...verification, original_rule_version: 'v1', rule_version: 'v2', retest_status: 'passed', verification,
+      round_count: 1, rounds: [{ version: 'v2', results: [row], remaining: [], verification }], remaining_vulnerabilities: [],
+      simulation_params_before: params, simulation_params: { ...params, loss_per_order_cents: 0 },
+      hourly_loss_curve_after: Array(24).fill(0), max_loss_after_cents: 0, exposure_reduction_rate: 1, exposure_reduction_bps: 10000 }
+  }))
+}
+
+test('快照、轮次及实际补丁决定重试键', () => {
+  const a = validReport().attack
+  const first = retestRequest(a)
+  assert.deepEqual(first, retestRequest(a))
+  assert.equal(first.patches[0].suggestion_id, 's1')
+  a.blue_patches[0].after_text = '仅记录日志'
+  assert.notEqual(first.idempotency_key, retestRequest(a).idempotency_key)
+  assert.notEqual(retestRequest(a).idempotency_key, retestRequest(a, { round_count: 1 }).idempotency_key)
+})
+
+test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出共用复核结论', async t => {
+  const valid = validReport()
+  assert.equal(checkedReport(valid), valid)
+  assert.match(markdown(valid), /已确认无残留/)
+  for (const mutate of [
+    a => { delete a.vulnerabilities[0].proof.input },
+    a => { a.vulnerabilities[0].proof.output.merchant_loss_cents++ },
+    a => { a.vulnerabilities[0].rule_id = 'R999' },
+    a => { a.vulnerabilities[0].proof.output = { valid: true, exploit_gain_cents: 7 } },
+    a => { a.hourly_loss_curve_before[5] = 99999999 },
+    (a, r) => { Object.assign(r.verification, { retest_passed: false, remaining_attack_paths: ['refund'], post_patch_loss_cents: 1200 }) },
+    (a, r) => { r.normal_user_scenarios_preserved = 3 },
+    (a, r) => { r.rounds[0].results[0].verification.retest_passed = false },
+    (a, r) => { r.simulation_params.random_seed++ },
+    (a, r) => { delete r.remaining_vulnerabilities }
+  ]) {
+    const data = validReport()
+    mutate(data.attack, data.retest)
+    const action = mutate.length === 1 ? 'attack' : 'retest'
+    const body = action === 'attack' ? example : retestRequest(data.attack)
+    const { base } = await server(t, [[200, data[action]], [200, { job_id: 'a' }], [200, { job_status: 'completed', result: data[action] }]])
+    await assert.rejects(chaosRequest(action, body, base), /不一致/)
+    await assert.rejects(chaosJob(action, body, base), /不一致/)
+    const safe = checkedReport(data)
+    assert.equal(safe.retest.status, 'needs_review')
+    assert.doesNotMatch(JSON.stringify(safe), /"passed"/)
+    assert.doesNotMatch(markdown(data), /复测：通过/)
+  }
+})
+
+test('超大负收敛基点使用字符串无损校验', () => {
+  validateReductionBps(1, 1e15, '-9999999999999990000')
+  assert.throws(() => validateReductionBps(1, 1e15, '-9999999999999990001'), /收敛基点/)
 })

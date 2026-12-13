@@ -63,7 +63,7 @@ def validate_state(action, state, *, partial=False):
             for batch in value:
                 _integer(batch, key, 1, 10000)
             if key == "ratios_bps" and sum(value) > 10000:
-                raise ValueError("total return ratio cannot exceed 10000 bps")
+                raise ValueError("ratios_bps total cannot exceed 10000 bps")
         elif key == "sku":
             _text(value, key)
         elif key == "order":
@@ -106,7 +106,9 @@ def price(gross, rules, trace, exclusive=False):
                 coupon_applied = True
                 locked = not rule["stackable"]
         trace.append(f"{rule['rule_id']} {before} -> {paid}")
-    return paid, paid - _round_half_up(numerator, denominator)
+    reference = _round_half_up(numerator, denominator)
+    trace.append(f"final half-up {numerator}/{denominator} -> {reference}")
+    return paid, paid - reference
 
 
 def return_batches(item, state):
@@ -117,10 +119,10 @@ def return_batches(item, state):
         for ratio in state["ratios_bps"]:
             units, remainder = divmod(item["quantity"] * ratio, 10000)
             if remainder:
-                raise ValueError("return ratio must map to a whole number of original units")
+                raise ValueError("ratios_bps must map to a whole number of original units")
             batches.append(units)
     if sum(batches) > item["quantity"]:
-        raise ValueError("returned quantity exceeds purchase")
+        raise ValueError("quantities sum exceeds purchase")
     return batches
 
 
@@ -217,40 +219,50 @@ def check_entitlement(action, state, items, gross, paid, trace):
 
 
 def evaluate_boundary(state, gross, paid, cost, delta, trace):
-    floor = paid
-    reason = None
-    if "min_paid_cents" in state:
-        min_paid = min(gross, state["min_paid_cents"])
-        if paid < min_paid:
-            floor = max(floor, min_paid)
-            reason = "MIN_PAID_VIOLATED"
-    if state.get("allow_negative_profit") is False and paid < cost:
-        floor = max(floor, min(gross, cost))
-        reason = reason or "NEGATIVE_PROFIT_VIOLATED"
-    rounding_excess = 0
-    if "max_rounding_delta_cents" in state and abs(delta) > state["max_rounding_delta_cents"]:
-        rounding_excess = abs(delta) - state["max_rounding_delta_cents"]
-        reason = reason or "ROUNDING_DELTA_EXCEEDED"
-    unconstrained = not (
-        {"min_paid_cents", "allow_negative_profit", "max_rounding_delta_cents"} & state.keys()
-    )
-    reference = floor
+    tolerance = state.get("max_rounding_delta_cents")
+    reference = paid - delta
+    minimum = min(gross, state.get("min_paid_cents", 0))
+    floor = max(minimum, min(gross, cost) if state.get("allow_negative_profit") is False else 0)
+    unified = state["enforced"] and tolerance is not None
+    charged = reference if unified else paid
     if state["enforced"]:
-        charged = floor
-        gain = 0
-        violated = False
-        reason = None
-    else:
-        charged = paid
-        gain = max(floor - paid, rounding_excess)
-        violated = gain > 0
-    if unconstrained and (paid == 0 or paid < cost):
+        charged = max(charged, floor)
+        reference = max(reference, floor)
+    delta = charged - reference
+    excess = tolerance is not None and abs(delta) > tolerance
+    gain = max(0, floor - charged, -delta - tolerance if excess else 0)
+    reason = None
+    if charged < minimum:
+        reason = "MIN_PAID_VIOLATED"
+    elif state.get("allow_negative_profit") is False and charged < cost:
+        reason = "NEGATIVE_PROFIT_VIOLATED"
+    elif excess:
+        reason = "ROUNDING_DELTA_EXCEEDED"
+    violated = reason is not None
+    if not OPTIONAL_FIELDS["boundary"].intersection(state) and (charged == 0 or charged < cost):
         reason = "UNSPECIFIED_BOUNDARY"
     trace.append(
-        f"boundary floor={floor}, charged={charged}, rounding_delta={delta}, "
-        f"violated={violated}, reason={reason}"
+        f"boundary floor={floor}, charged={charged}, reference={reference}, "
+        f"delta={delta}, reason={reason}"
     )
-    return charged, reference, gain, violated, reason
+    return (
+        charged,
+        reference,
+        gain,
+        violated,
+        reason,
+        {
+            "pricing_policy": "final_half_up" if tolerance is not None else None,
+            "settlement_method": "final_half_up" if unified else "step_half_up",
+            "rounding_delta_cents": delta,
+            "rounding_direction": "overpaid"
+            if delta > 0
+            else "underpaid"
+            if delta < 0
+            else "exact",
+            "rounding_exceeded": excess,
+        },
+    )
 
 
 def simulate_scenario(data):
@@ -291,6 +303,7 @@ def simulate_scenario(data):
     ledger = []
     rule_violation = False
     violation_reason = None
+    pricing = {}
     if action in ("order", "exclusive"):
         by_id = {r["rule_id"]: r for r in rules}
         order = state["order"]
@@ -313,7 +326,7 @@ def simulate_scenario(data):
         rule_violation = gain > 0
         violation_reason = "UNRETURNED_GIFT" if rule_violation else None
     elif action == "boundary":
-        paid, reference, gain, rule_violation, violation_reason = evaluate_boundary(
+        paid, reference, gain, rule_violation, violation_reason, pricing = evaluate_boundary(
             state, gross, paid, cost, delta, trace
         )
     else:
@@ -322,9 +335,11 @@ def simulate_scenario(data):
         ledger.append(movement)
         rule_violation = gain > 0
         violation_reason = f"{action.upper()}_LIMIT_VIOLATED" if rule_violation else None
+    delta = pricing.get("rounding_delta_cents", delta)
     net, profit = paid - refund, paid - refund - cost
     trace.append(f"paid={paid}, refund={refund}, difference={gain}, rounding_delta={delta}")
     return {
+        **pricing,
         "valid": True,
         "final_paid_cents": paid,
         "refund_cents": refund,

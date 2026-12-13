@@ -1,11 +1,23 @@
 # BreakPoint 方案完成度验收与 AgentArts 部署说明
 
+## v1.3.0 候选版 · 2026-12-13
+
+[18 项矩阵](acceptance_matrix_18.md)分列本地引擎、画布代码回放、在线试运行、生产调用。本次只运行前两层。全部 18 项待 `v1.3.0` 线上补测。以下 v1.2.0 的发布信息及测试数量均为当时记录，当前分支的代码和提示词尚未同步到参赛账号。
+
+| 验收对象 | 已有依据 | 仍需核对 |
+|---|---|---|
+| AgentArts 画布与平台网页 | v1.2.0 曾发布并更新内置网页，本地候选清单见[同步说明](../agentarts/cloud/README.md) | 同步 7 个 Python 节点与 2 个系统提示词，试运行后核对脱敏输入、版本、角色结果和每轮证据。确认后另行发布并切换网页 |
+| 独立 MCP 服务 | 本地协议、鉴权和确定性计算测试。画布执行内联 Python | 确认目标环境、费用、授权和回退版本，注册远端服务，留存实际工具调用、拒绝、超时、断流、重试上限证据 |
+| 生产桥接与自研三栏控制台 | FastAPI、Vite、本地浏览器、模拟云响应和本机 HTTP 回环 | 生产实例未同步部署。仍需外部设备经自研页面发起真实调用，并将授权范围、规则版本、工具轨迹与报告关联。密钥只留服务端 |
+
+复测客户端应原样提交 `attack_snapshot_id`、`target_round`、`suggestion_id`、`suggestion_version` 及条款。仅原样重试复用幂等键。冲突返回 HTTP 409，快照过期需重新攻击。服务端快照与幂等记录目前仅限单进程内存。旧画布缺少逐计划验证输入或执行参数时需复核，部署时要配套更新画布和桥接。回退用匹配的 v1.2.0 画布与 `d924bd3`，并重新建立快照。
+
 ## 1. 华为云 AgentArts 实机核验与 `v1.2.0` 发布记录（2026-12-13 · 西南-贵阳一）
 
 在参赛账号（西南-贵阳一 `cn-southwest-2`）对「BreakPoint促销规则审计」（工作流 ID `5b4abd50-1182-4ad6-9bf6-a4b1f0f3008b`）完成了 `v1.2.0` 升级：同步全部 10 处变更的 Python Code 节点与 3 处更新的 LLM 系统提示词，完成 3 组关键场景实机试运行、正式发布 `v1.2.0` 并更新网页应用渠道。
 
 1. **三套知识库状态**：`BreakPoint-A-攻击假设`、`BreakPoint-B-规则术语`、`BreakPoint-C-补丁模板` 均处于 `已启用` 状态。
-2. **线上画布节点与仓库 `agentarts/cloud/workflow.json` 字节级同步（23 节点 / 13 个 Python 摘要一致）**：
+2. **当时的线上画布节点与 `d924bd3` 中的 `agentarts/cloud/workflow.json` 字节级同步（23 节点 / 13 个 Python 摘要一致）**：
    - 更新的 10 个 Python Code 节点：`node_guard`、`node_plans`、`node_sim`、`node_risk`、`node_verdict`、`node_scope`、`node_patch`、`node_verify`、`node_compare`、`node_report`。
    - 更新的 3 个 LLM 系统提示词：`node_judge`（支持按序返回 `evidences` 中全部合格 `plan_id`）、`node_blue`（按 `{plan_id, rule_id}` 列表精确声明目标）、`node_retest`。
 3. **版本 `v1.2.0` 发布与网页渠道更新**：
@@ -22,7 +34,7 @@
    - **生产 API 路径与计费边界**：发布版本时取消勾选「将该版本同步部署至实例」，避免触发付费运行时及 LTS/AOM/APM 观测费用；因此生产 `调用路径` 留空、`观测` 页暂不产生生产调用链。
    - **智能体运行时（`托管与运行 -> 智能体运行时 -> 托管智能体`）**：支持基于 SWR 容器镜像（ARM / x86）托管自定义 HTTP/MCP 容器及 `/runtimes/{runtime_name}/invocations` 路由。
 
-## 2. 方案任务与整改项闭环清单
+## 2. v1.2.0 历史验收清单
 
 逐项 18 测试点详细矩阵见 [docs/acceptance_matrix_18.md](acceptance_matrix_18.md)。
 

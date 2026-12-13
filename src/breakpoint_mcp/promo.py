@@ -219,6 +219,16 @@ def simulate_promo_exploit(payload: dict) -> dict:
     return _calculate(_validate(payload))
 
 
+def boundary_risk(order, result):
+    state = order["state"]
+    tolerance = state.get("max_rounding_delta_cents")
+    if tolerance is not None:
+        actual = result["final_paid_cents"] - result["reference_paid_cents"]
+        if actual != result["rounding_delta_cents"] or abs(actual) > tolerance:
+            return True
+    return result["rule_violation"] or result["exploit_gain_cents"] > 0
+
+
 def verify_rule_patch(payload: dict) -> dict:
     data = _object(
         payload,
@@ -266,12 +276,8 @@ def verify_rule_patch(payload: dict) -> dict:
     )
     patch_effective = before["merchant_loss_cents"] > 0 and after["merchant_loss_cents"] == 0
     if extended and data["attack_after"]["exploit_action"] == "boundary":
-        remaining = (
-            []
-            if after["exploit_gain_cents"] == 0 and not after.get("rule_violation")
-            else ["boundary"]
-        )
-        patch_effective = before["exploit_gain_cents"] > 0 and not remaining
+        remaining = ["boundary"] if boundary_risk(data["attack_after"], after) else []
+        patch_effective = boundary_risk(data["attack_before"], before) and not remaining
         threshold = max(0.8, threshold)
     elif extended:
         if after["exploit_gain_cents"] and not remaining:

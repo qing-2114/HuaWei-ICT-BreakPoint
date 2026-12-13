@@ -43,7 +43,7 @@ class SnapshotTests(unittest.TestCase):
             exec(compile(source, key, "exec"), namespace)
             cls.nodes[key] = namespace["main"]
 
-    def replay(self, query, override=None):
+    def replay(self, query, override=None, edit_patch=None):
         values = {}
         for n in CHAIN:
             key, kind = n["id"], n["type"]
@@ -51,6 +51,10 @@ class SnapshotTests(unittest.TestCase):
             if kind == "Start":
                 result = {"query": query}
             elif kind == "Code":
+                if key == "node_verify" and edit_patch is not None:
+                    state = json.loads(inputs["state"])
+                    edit_patch(state)
+                    inputs["state"] = json.dumps(state)
                 result = self.nodes[key](inputs)
             elif kind == "KnowledgeRepo":
                 result = {"output_list": []}
@@ -343,3 +347,134 @@ class SnapshotTests(unittest.TestCase):
                         simulate_promo_exploit(v["evidence"]["request"]),
                         v["evidence"]["result"],
                     )
+
+    def targeted(self, raw, state=None, total=30000):
+        request = deepcopy(req)
+        request["raw_rule_text"] = raw
+        request["business_params"]["average_order_value_cents"] = total
+        payload = {"scenario_id": "promo-matrix", "rule_version": "v1", "request": request}
+        if state is not None:
+            payload["synthetic_state"] = state
+        return self.replay(json.dumps(payload))
+
+    def test_batch_inputs_and_errors(self):
+        for key, batches in (
+            ("quantities", [2, 2]),
+            ("ratios_bps", [5000, 5000]),
+            ("ratios_bps", [3333]),
+            ("ratios_bps", [6000, 5000]),
+            ("quantities", [3, 2]),
+        ):
+            with self.subTest(batches=batches):
+                result = self.targeted(
+                    "满300减50；会员88折；直播券40元；支持多次退货。",
+                    {"returns": {"sku": "filler", key: batches, "enforced": False}},
+                    25000,
+                )
+                if batches in ([2, 2], [5000, 5000]):
+                    first, last = result["rounds"]
+                    self.assertEqual(first["remaining"], ["returns_R4"])
+                    self.assertEqual(
+                        [x["quantity"] for x in first["results"][0]["simulation"]["ledger"]], [2, 2]
+                    )
+                    self.assertTrue(last["results"][0]["after"]["cumulative"])
+                    self.assertEqual(last["remaining"], [])
+                    self.assertEqual(result["retest_status"], "passed")
+                else:
+                    self.assertEqual(result["status"], "failed")
+                    self.assertEqual(result["error"]["code"], "INVALID_INPUT")
+                    self.assertEqual(result["error"]["plan_id"], "returns_R4")
+                    self.assertIn(key, result["error"]["message"])
+                    self.assertFalse(
+                        result["rounds"] or result["blue_patches"] or result["tool_trace"]
+                    )
+
+    def test_missing_user_and_repeated_claim(self):
+        missing = self.targeted("满300减50；每位用户限用一次。")
+        self.assertFalse(missing["vulnerabilities"])
+        self.assertEqual(missing["status"], "needs_review")
+        self.assertEqual(missing["candidates"][0]["missing_evidence_code"], "USER_HISTORY")
+        claim = self.targeted(
+            "满300减50；每位用户限领一张。",
+            {"claim": {"used": 1, "limit": 1, "window_days": 7, "enforced": False}},
+        )
+        self.assertEqual(claim["vulnerabilities"][0]["plan_id"], "claim_R2")
+        self.assertEqual(claim["retest_status"], "passed")
+
+    def test_threshold_unspecified_floor_and_profit(self):
+        for constraint, reason in (
+            ({}, "UNSPECIFIED_BOUNDARY"),
+            ({"min_paid_cents": 100}, "MIN_PAID_VIOLATED"),
+            ({"allow_negative_profit": False}, "NEGATIVE_PROFIT_VIOLATED"),
+        ):
+            report = self.targeted(
+                "满300减50；优惠券40元；零实付边界。",
+                {"boundary": dict(constraint, enforced=False)},
+            )
+            probes = {x["plan_id"]: x["result"] for x in report["boundary_probes"]}
+            self.assertEqual(
+                [probes[f"boundary_R3_{n}"]["final_paid_cents"] for n in (29999, 30000, 30001)],
+                [25999, 21000, 21001],
+            )
+            probe = probes["boundary_R3_4000"]
+            self.assertEqual(probe["violation_reason"], reason)
+            self.assertEqual(probe["rule_violation"], bool(constraint))
+            if constraint:
+                fixed = next(
+                    x["simulation"]
+                    for x in report["rounds"][0]["results"]
+                    if x["plan_id"] == "boundary_R3_4000"
+                )
+                self.assertEqual(fixed["final_paid_cents"], constraint.get("min_paid_cents", 2400))
+                self.assertFalse(fixed["rule_violation"])
+                self.assertEqual(report["retest_status"], "passed")
+            else:
+                self.assertFalse(report["vulnerabilities"])
+                self.assertEqual(report["status"], "needs_review")
+
+    def test_signed_rounding_and_tolerance(self):
+        for rate, total, probe, delta, price in (
+            ("88", 30002, 30003, 1, 23234),
+            ("8.75", 33333, 33333, -1, 25521),
+        ):
+            for tolerance in (0, 1):
+                report = self.targeted(
+                    f"会员{rate}折；会员{rate}折；舍入边界。",
+                    {"boundary": {"max_rounding_delta_cents": tolerance, "enforced": False}},
+                    total,
+                )
+                pid = f"boundary_R3_{probe}"
+                raw = next(x["result"] for x in report["boundary_probes"] if x["plan_id"] == pid)
+                self.assertEqual(raw["rounding_delta_cents"], delta)
+                self.assertEqual(raw["rounding_exceeded"], not tolerance)
+                if tolerance:
+                    self.assertFalse(report["vulnerabilities"])
+                    continue
+                self.assertEqual(raw["exploit_gain_cents"], max(0, -delta))
+                fixed = next(
+                    x["simulation"] for x in report["rounds"][-1]["results"] if x["plan_id"] == pid
+                )
+                self.assertEqual(fixed["rounding_delta_cents"], 0)
+                self.assertEqual(fixed["final_paid_cents"], price)
+                if delta > 0:
+                    self.assertIsNone(report["exposure_reduction_rate"])
+                    self.assertEqual(report["error"]["code"], "UX_REGRESSION_FAILED")
+                else:
+                    self.assertEqual(report["retest_status"], "passed")
+
+    def test_verify_declines_changed_text_even_with_valid_action(self):
+        for text in (
+            "支持部分退货，退款无需重算优惠。",
+            "支持部分退货，是否需要重算优惠由运营另行决定。",
+            "支持部分退货（仅记录日志）",
+        ):
+
+            def edit(state, text=text):
+                for patch in (state["blue_patches"][0], state["plan_states"]["refund"]["patch"]):
+                    patch.update(after_text=text, normalized_text=text)
+
+            report = self.replay(req["raw_rule_text"], edit_patch=edit)
+            self.assertEqual(report["status"], "needs_review")
+            self.assertEqual(report["error"]["code"], "EVIDENCE_CONFLICT")
+            self.assertFalse(report["rounds"])
+            self.assertNotIn("merchant_loss_after_cents", report)
