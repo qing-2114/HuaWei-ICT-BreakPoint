@@ -12,7 +12,8 @@ from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflo
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
-_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+_FILE_ROOT = Path(__file__).resolve().parents[2]
+_REPO_ROOT = str(_FILE_ROOT if (_FILE_ROOT / "agentarts").is_dir() else Path.cwd())
 MAX_SAFE_INTEGER = 2**53 - 1
 NA = "N/A"
 

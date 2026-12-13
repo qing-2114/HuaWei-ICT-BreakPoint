@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 
@@ -57,11 +58,13 @@ TOOLS = {
 }
 
 
-def verify_mcp_auth(authorization: str | None) -> bool:
+def verify_mcp_auth(authorization: str | None, api_key: str | None = None) -> bool:
     expected = os.getenv("BREAKPOINT_MCP_API_KEY", "").strip()
     if not expected:
         return True
-    return authorization == f"Bearer {expected}"
+    if isinstance(authorization, str) and hmac.compare_digest(authorization, f"Bearer {expected}"):
+        return True
+    return isinstance(api_key, str) and hmac.compare_digest(api_key, expected)
 
 
 def _rpc_error(request_id, code: int, message: str) -> dict:
