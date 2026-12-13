@@ -70,7 +70,8 @@ def standardize(raw):
 
 def route(text, library, hits=None):
     query = canonical(text)
-    index = {c["id"]: content(c) for c in load_cards(library)}
+    cards = {c["id"]: c for c in load_cards(library)}
+    index = {key: content(card) for key, card in cards.items()}
     ranks = {}
     tags = set()
     for topic, pattern, keys in TOPICS:
@@ -92,14 +93,19 @@ def route(text, library, hits=None):
             isinstance(cid, str)
             and cid in ranks
             and hit.get("content") == index[cid]
-            and hit.get("kb_type", library) == library
+            and all(
+                hit.get(field, cards[cid][field]) == cards[cid][field]
+                for field in ("kb_type", "version", "scope", "source", "review_status")
+            )
             and cid not in accepted
         ):
             accepted.append(cid)
     accepted.sort(key=lambda key: (ranks[key], key))
+    accepted = accepted[:5]
+    anchors = {"order": "B01", "gifts": "B02", "mutual": "B02", "refund": "B03"}
     refs = [
-        {"ref": key, "url": url, "check": check}
+        {"ref": key, "url": url, "check": check, "card": anchors[key]}
         for key, url, check, required in SOURCES
-        if library == "B" and set(required) <= tags and accepted
+        if library == "B" and set(required) <= tags and anchors[key] in accepted
     ]
-    return [{"id": k, "content": index[k]} for k in accepted[:5]], refs
+    return [{"id": k, "content": index[k]} for k in accepted], refs

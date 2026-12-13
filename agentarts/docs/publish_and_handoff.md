@@ -36,7 +36,7 @@ node agentarts/scripts/check_frontend.mjs
 - [x] 工作流 SSE 返回终态。独立 MCP 的 35 条回执经脱敏归档和摘要复算。
 - [x] 核实主例一次通过、高成本两轮后转人工、缺失历史和拒绝输入。
 - [x] 联调结束撤销临时生产部署和供应商鉴权。仅保留原有指挥台和 MCP。
-- [x] 本轮以公网容器另做 24 次采样和两次首尾业务探针。
+- [x] 本轮以公网容器另做 两个时段共 54 次采样和四次首尾业务探针。
 - [ ] 第二台设备直接发起操作并导出，尚无成功记录。
 
 [网页渠道说明](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0053.html)的历史核对记录提及 24 小时与 100 次限制。本轮不使用该分享渠道。受控证据按[存档约定](evidence/README.md)保管。
