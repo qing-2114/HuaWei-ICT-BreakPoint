@@ -449,11 +449,14 @@ return {'state':pack(d),'task':task}
 """)
 reporting = read("src/breakpoint_api/reporting.py")
 report_helpers = (
-    p[p.index("def _round_half_up("):p.index("def _calculate(")]
-    + p[p.index("def _promotional_total("):p.index("def simulate_promo_exploit(")]
-    + reporting[reporting.index("BRS_VERSION ="):]
+    p[p.index("def _round_half_up(") : p.index("def _calculate(")]
+    + p[p.index("def _promotional_total(") : p.index("def simulate_promo_exploit(")]
+    + reporting[reporting.index("BRS_VERSION =") :]
 )
-final = read("src/breakpoint_api/release.py") + report_helpers + body("""
+final = (
+    read("src/breakpoint_api/release.py")
+    + report_helpers
+    + body("""
 if d['status']=='running':
     v=d['verification']
     zero_loss=True if d.get('extended') else d['simulation_after']['merchant_loss_cents']==0
@@ -517,6 +520,7 @@ else:
         msg=out['refund_audit']['reason']
 return {'result':pack(dict(summary=msg,**out))}
 """)
+)
 
 
 def sandbox_source(source):
