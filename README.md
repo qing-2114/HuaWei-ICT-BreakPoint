@@ -4,6 +4,8 @@ BreakPoint is a deterministic multi-agent promotion-rule attack, patch-generatio
 
 BreakPoint 是面向华为云 AgentArts 的电商促销规则多 Agent 攻防验证系统，实现「结构化解析 → 18 项策略对抗攻击 → 确定性 MCP 算账与敞口模拟 → 风险裁决与 BRS 评分 → 最小补丁 Diff → 两轮有界回归复测（含正常用户 UX Preservation Score ≥ 0.80）」完整闭环。
 
+[迭代与验收记录](docs/iteration_log.md)提供 37 组公开回归、离线交互报告生成和三库路由复验方法。v1.5.1 的画布采用内联 Python，独立 MCP 已单独调试，生产工作流同请求联调尚未签收。
+
 ## Architecture & AgentArts Integration
 
 - **Deterministic MCP Server (`src/breakpoint_mcp/`)**: 4 deterministic tools (`simulate_promo_exploit`, `estimate_financial_exposure`, `verify_rule_patch`, `calculate_risk_metrics`) supporting integer cents, basis points, all 18 attack/state scenarios, and both `stdio` and `streamable-http` transports.
