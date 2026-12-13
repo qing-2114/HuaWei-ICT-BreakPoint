@@ -1,11 +1,12 @@
 import json
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,6 +52,37 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Caller-Scope", "Accept", "Mcp-Session-Id"],
 )
+
+_SUBPATH = re.compile(r"^(?:/runtimes/[^/]+)?/invocations(?P<rest>/.*)$")
+_EXACT_INV = re.compile(r"^(?:/runtimes/[^/]+)?/invocations$")
+
+
+class RuntimeSubpathMiddleware:
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            method = scope.get("method", "")
+            if method in ("GET", "HEAD") and _EXACT_INV.match(path):
+                query = scope.get("query_string", b"").decode("latin-1")
+                target = f"invocations/?{query}" if query else "invocations/"
+                response = RedirectResponse(url=target, status_code=307)
+                await response(scope, receive, send)
+                return
+            match = _SUBPATH.match(path)
+            if match:
+                updated = dict(scope)
+                updated["path"] = match.group("rest")
+                if "raw_path" in updated and isinstance(updated["raw_path"], bytes):
+                    updated["raw_path"] = match.group("rest").encode("utf-8")
+                await self.app(updated, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RuntimeSubpathMiddleware)
 
 
 def _caller(scope: str | None) -> str:
