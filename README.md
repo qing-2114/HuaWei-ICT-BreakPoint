@@ -4,7 +4,7 @@ BreakPoint is a deterministic multi-agent promotion-rule attack, patch-generatio
 
 BreakPoint 是面向华为云 AgentArts 的电商促销规则多 Agent 攻防验证系统，实现「结构化解析 → 18 项策略对抗攻击 → 确定性 MCP 算账与敞口模拟 → 风险裁决与 BRS 评分 → 最小补丁 Diff → 两轮有界回归复测（含正常用户 UX Preservation Score ≥ 0.80）」完整闭环。
 
-[迭代与验收记录](docs/iteration_log.md)提供 37 组公开回归、离线交互报告生成和三库路由复验方法。v1.5.1 的画布采用内联 Python，独立 MCP 已单独调试，生产工作流同请求联调尚未签收。
+[迭代与验收记录](docs/iteration_log.md)提供 37 组公开回归、离线交互报告生成和三库路由复验方法。[v1.5.2 生产联调记录](docs/review_v1.5.2.md)包含 5 组实际云端工作流结果和 35 条独立 MCP 回执。临时部署及供应商鉴权已撤下。默认本机演示无需密钥。
 
 ## Architecture & AgentArts Integration
 
@@ -46,7 +46,15 @@ python -m frontend.cloud
 
 「华为云 AgentArts（后端桥接）」需要后端另行配置工作流地址和凭证。可在当前入口的 `/api/v1/chaos/runtime/status` 查看 `agentarts.configured`。配置检查通过后仍需实际调用验证。详见[四种通道和排查步骤](frontend/README.md)。
 
-### v1.5.1 验收范围
+### v1.5.2 离线复验
+
+在项目 Python 环境执行以下命令，打开生成的 HTML 可核对每轮补丁和工具回执。仅用随仓库提供的合成案例与脱敏归档，无需云端访问。
+
+```bash
+python -m tools.production_audit --html /tmp/breakpoint-152.html  # 已有同名文件时请改用新文件名
+```
+
+### v1.5.1 历史验收范围
 
 2026-12-13，工作流、云指挥台和独立 MCP 服务均为 v1.5.1。两个已有运行时使用同一镜像。工作流已发布，生产 API 尚未部署。演示选择指挥台默认通道，计算在容器内完成。
 

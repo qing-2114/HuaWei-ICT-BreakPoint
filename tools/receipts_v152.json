@@ -1,0 +1,625 @@
+{
+  "01+04": {
+    "trace": "0d9a38d52afc43c79e093fe0708e07c6",
+    "time_ms": 8594,
+    "execution_id_sha256": "4be92530e80c9b9bba6e3e135d4238f6220ad1fa361dfb5eed5accd78f7b85e9",
+    "response_sha256": "f2da38f5b0a7d373baa376758ee07de031d3966c5fbb77c6aba6fc4a4d6a2cb5",
+    "scenario_id": "bp-5e1676a280",
+    "archive_sha256": "6fc6ed2d29711d16960cf4a720faf4b5423821d79eeb10ac08285e065b5d18f4",
+    "roles": {
+      "Parser": "matched",
+      "Red": "matched",
+      "Judge": "matched",
+      "Blue": "matched",
+      "Retest": "matched"
+    },
+    "knowledge": {
+      "B": {
+        "hits": 5,
+        "accepted": [
+          "B01",
+          "B02",
+          "B03",
+          "B04",
+          "B05"
+        ]
+      },
+      "A": {
+        "hits": 5,
+        "accepted": [
+          "A01",
+          "A02",
+          "A07",
+          "A03",
+          "A06"
+        ]
+      },
+      "C": {
+        "hits": 5,
+        "accepted": [
+          "C02",
+          "C01",
+          "C04",
+          "C03",
+          "C05"
+        ]
+      }
+    },
+    "status": "completed",
+    "terminal": null,
+    "can_retest": true,
+    "retest": "passed",
+    "rounds": 1,
+    "loss_after": 0,
+    "brs_before": 48.55,
+    "brs_after": 10,
+    "ux": 0.8,
+    "receipts": [
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-1",
+        "plan_id": "refund",
+        "round": 0,
+        "input_sha256": "5f15f07abb2bb88c06005fe396fca6eea2adfa75b2589caea8f0b51746a1f812",
+        "output_sha256": "d28c6f93bf4196bcab4d3f8ce4edd39ad35949d11edaa877e45d756b36795692"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-2",
+        "plan_id": "refund",
+        "round": 1,
+        "input_sha256": "d13747a44c940330b023ef04edc1bbe8aaf5a38b572ae7bc2faee36b6e54d79c",
+        "output_sha256": "fb4825c5dba8f2360073ce988bfbd712e2390f389a2ba233546e1b63d3756f59"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-3",
+        "plan_id": "refund",
+        "round": 1,
+        "input_sha256": "53d2395b584b5f560751772effa1e9833d57e7238d4f270269deb77ac13d15cd",
+        "output_sha256": "9f86239861e72dde2b1fcbe01045560bbd8c95b5e632dbdfcf64afbe3f327b41"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-4",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "1760f47349328d3485fa6511bbc4c341e3344ade070b308760dd4f163c49b5d7",
+        "output_sha256": "7f976175bdcee5023a2840f9f5ce88563753e498881d29bcac2734c53ff610fb"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-5",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "105c2d750b24297ff837b620c6254a3fcf1c0ee6319905d16bb74bf2c5087017",
+        "output_sha256": "e34bd4eaafe6397b33ff88ddb1141c152d3a7a6928878c6d4b6b96173cc12e8c"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-6",
+        "plan_id": "all",
+        "round": 1,
+        "input_sha256": "06b34346bc25d858f68c71a9fc27db96e7493cb31f74444e6a582b41c435a5fe",
+        "output_sha256": "727644ad1215bfc8deb58de7a09ce8466be89350eb2887e61ed66d167d8d8236"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "0d9a38d52afc43c79e093fe0708e07c6-7",
+        "plan_id": "all",
+        "round": 1,
+        "input_sha256": "f4f3e5766feaafa990e9eb0ab175e83e076290cfba50768100f5b13f23297090",
+        "output_sha256": "8f2baa7628f1b1de5b70a13b956c227ee1867686dbdc613eb44c79c9c1fa57e8"
+      }
+    ]
+  },
+  "promo-cost-6400": {
+    "trace": "4b3152e2d9654e29b0aa4435817fcfdd",
+    "time_ms": 7728,
+    "execution_id_sha256": "dd013d38881a51841de492fc3e41e38f11303e51f0be84858fad54cfae88af3f",
+    "response_sha256": "02cfe648aa1cc7872f032a074b176eb93de6edba178fb19351a7270810d702b0",
+    "scenario_id": "bp-a52354db36",
+    "archive_sha256": "ffd22d426289d6f29f352d36d8c73c2ca37dbd72b6b05f354ad5155aeac7c383",
+    "roles": {
+      "Parser": "matched",
+      "Red": "matched",
+      "Judge": "matched",
+      "Blue": "matched",
+      "Retest": "matched"
+    },
+    "knowledge": {
+      "B": {
+        "hits": 5,
+        "accepted": [
+          "B01",
+          "B02",
+          "B03",
+          "B04",
+          "B05"
+        ]
+      },
+      "A": {
+        "hits": 5,
+        "accepted": [
+          "A01",
+          "A02",
+          "A07",
+          "A03",
+          "A06"
+        ]
+      },
+      "C": {
+        "hits": 5,
+        "accepted": [
+          "C02",
+          "C01",
+          "C04",
+          "C03",
+          "C05"
+        ]
+      }
+    },
+    "status": "completed",
+    "terminal": "MAX_RETRY_EXCEEDED",
+    "can_retest": true,
+    "retest": "failed",
+    "rounds": 2,
+    "loss_after": 1200,
+    "brs_before": 48.55,
+    "brs_after": 42.25,
+    "ux": 0.8,
+    "receipts": [
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-1",
+        "plan_id": "refund",
+        "round": 0,
+        "input_sha256": "83d92632b12eea2310c5b0fc8edca4dcc9e1cbf8f569c2611851ec2184056070",
+        "output_sha256": "4c20ff78379939472e3a901129bfb5a1b3320b5121cc2000e337cb357fd1c43f"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-2",
+        "plan_id": "refund",
+        "round": 1,
+        "input_sha256": "2804b4329fcea32c27210abaaeb7a78a29684ec0d25b8c9b8eb2f5022695225d",
+        "output_sha256": "a86ad67eeaa401b690516b0139e9bb5df4c8d21ab1ee32c456531756ef3ed32c"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-3",
+        "plan_id": "refund",
+        "round": 1,
+        "input_sha256": "aa5ff3d22519d52b23d6b6ab0cdb3c3cf190c3e7f7f43353920e8659f954293e",
+        "output_sha256": "153b4f019d3e3753487dbb46246f61d47e2aa41daed35b7d166feae6f87a1ffd"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-4",
+        "plan_id": "refund",
+        "round": 2,
+        "input_sha256": "2804b4329fcea32c27210abaaeb7a78a29684ec0d25b8c9b8eb2f5022695225d",
+        "output_sha256": "a86ad67eeaa401b690516b0139e9bb5df4c8d21ab1ee32c456531756ef3ed32c"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-5",
+        "plan_id": "refund",
+        "round": 2,
+        "input_sha256": "aa5ff3d22519d52b23d6b6ab0cdb3c3cf190c3e7f7f43353920e8659f954293e",
+        "output_sha256": "153b4f019d3e3753487dbb46246f61d47e2aa41daed35b7d166feae6f87a1ffd"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-6",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "1760f47349328d3485fa6511bbc4c341e3344ade070b308760dd4f163c49b5d7",
+        "output_sha256": "7f976175bdcee5023a2840f9f5ce88563753e498881d29bcac2734c53ff610fb"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-7",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "105c2d750b24297ff837b620c6254a3fcf1c0ee6319905d16bb74bf2c5087017",
+        "output_sha256": "e34bd4eaafe6397b33ff88ddb1141c152d3a7a6928878c6d4b6b96173cc12e8c"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-8",
+        "plan_id": "all",
+        "round": 2,
+        "input_sha256": "06b34346bc25d858f68c71a9fc27db96e7493cb31f74444e6a582b41c435a5fe",
+        "output_sha256": "727644ad1215bfc8deb58de7a09ce8466be89350eb2887e61ed66d167d8d8236"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "4b3152e2d9654e29b0aa4435817fcfdd-9",
+        "plan_id": "all",
+        "round": 2,
+        "input_sha256": "cb8f79115a46dfcb66c27d911ec91cc170ceff281aaee6f7c87fafed34ae9783",
+        "output_sha256": "1ea354f6d0a1c8b6005ad05a91a205fb1ca60278fe72fff9bb796878a8d19c4f"
+      }
+    ]
+  },
+  "16": {
+    "trace": "704a6528de994888896012b728928a34",
+    "time_ms": 7568,
+    "execution_id_sha256": "af5a5a23b62c224270748d7a5dd79074c6949205b271a58299bf8c95f4098ec0",
+    "response_sha256": "ef257f8b36ca940644232d92f9040c9d5596450c8e1d600891353acdb63556aa",
+    "scenario_id": "promo-boundary-floor",
+    "archive_sha256": "b37d0b2ca26429c21ff47c947e2b244544489f3e788b48cebd5cc283dcbf5c59",
+    "roles": {
+      "Parser": "matched",
+      "Red": "matched",
+      "Judge": "matched",
+      "Blue": "matched",
+      "Retest": "matched"
+    },
+    "knowledge": {
+      "B": {
+        "hits": 5,
+        "accepted": [
+          "B01",
+          "B02",
+          "B04",
+          "B03",
+          "B05"
+        ]
+      },
+      "A": {
+        "hits": 5,
+        "accepted": [
+          "A07",
+          "A01",
+          "A03",
+          "A05",
+          "A02"
+        ]
+      },
+      "C": {
+        "hits": 5,
+        "accepted": [
+          "C02",
+          "C01",
+          "C05",
+          "C04",
+          "C03"
+        ]
+      }
+    },
+    "status": "completed",
+    "terminal": null,
+    "can_retest": true,
+    "retest": "passed",
+    "rounds": 1,
+    "loss_after": 2301,
+    "brs_before": 63.35,
+    "brs_after": 10.0,
+    "ux": 1.0,
+    "receipts": [
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-1",
+        "plan_id": "boundary_R3_1",
+        "round": 0,
+        "input_sha256": "7935fb6bd0fdad17a4541fb543f4b9348f72eb26967f990ccc192e0c0468cf03",
+        "output_sha256": "90f5a0c3051eaf4d10716dd3891008983b794bb96e812ec561d3dcecc35ee9a2"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-2",
+        "plan_id": "boundary_R3_5",
+        "round": 0,
+        "input_sha256": "b5db7101933947f196bc1dfebad27de38b580e00415bf838ada3fd4b84f4b089",
+        "output_sha256": "f804c4a4568ba7983302ae40d298e3a73c365d7c87291701182da3f1a20adf42"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-3",
+        "plan_id": "boundary_R3_3999",
+        "round": 0,
+        "input_sha256": "997b5ea7bb18eb53b009eef14407fa7f7716d5b4f0438aa1633be46d0629909f",
+        "output_sha256": "9a78f311dff4b3e9bf712190f63e68abea1b71d853470647c107583f4cf6fd2a"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-4",
+        "plan_id": "boundary_R3_4000",
+        "round": 0,
+        "input_sha256": "ed8f9c2b95f99d356cb7996ee3d06c7b2d7f172e4bf6ace7c8770aceac577d76",
+        "output_sha256": "08eaf72d0392fadc27c230791b6ed0ee76c3bf7e92b75f4de64617de8837f28c"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-5",
+        "plan_id": "boundary_R3_4001",
+        "round": 0,
+        "input_sha256": "4696badd4d117d37690861c19785fac687b5f931ce365367ef3e66e020ebedc5",
+        "output_sha256": "70596b26a7093de74dcf03a9c660d9f8ade9114043a71dce8fec099fce074179"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-6",
+        "plan_id": "boundary_R3_1",
+        "round": 1,
+        "input_sha256": "19dc5ecfcb5c3dd78403a8357dba085d70fe9244b7b2034f21def724fe9a27b2",
+        "output_sha256": "cd261d9e284b0d744baff7727b4798cbb0709be40246ece40d540bf6630632e8"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-7",
+        "plan_id": "boundary_R3_1",
+        "round": 1,
+        "input_sha256": "c8932a3deff0f469493278b5fe413039b08f12b316875398f138b273df8ec8be",
+        "output_sha256": "4af9c5cb65dea221c9af8e8f4662263aa3874919cd5b2deddef99caaafa12536"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-8",
+        "plan_id": "boundary_R3_5",
+        "round": 1,
+        "input_sha256": "d8556866d14aa984b760a42d8fd4aa1be2f96901c71748c1d461b5cd98230d8d",
+        "output_sha256": "0aa90e600f30aa9bf614abd978ecd77309ffb807c9c44ab1c9a45d54416e0c0b"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-9",
+        "plan_id": "boundary_R3_5",
+        "round": 1,
+        "input_sha256": "861cc59287581eeed1305d727592f5d9f6c32f77222a0818b76ca143c40e4870",
+        "output_sha256": "25e9f2ed80de573b68828e88bfa8bc099b368d64f8f7d02cb8ffbf22dba4491f"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-10",
+        "plan_id": "boundary_R3_3999",
+        "round": 1,
+        "input_sha256": "5ef7b4889e7a6754b5c8d8b5acee47ec28ad72f3ee2775f5d21b091c6dda2613",
+        "output_sha256": "f20b7126c09952ce371a2b53bd3b8aa1e3ae972cbf7143dae1ab809dd6f6acff"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-11",
+        "plan_id": "boundary_R3_3999",
+        "round": 1,
+        "input_sha256": "dd9e7ac95f05569fa8117174641660779861591f15d4a0df4d259d201b891834",
+        "output_sha256": "25e8a5ceb38fac2ef6d9c0c4e49e0aba07629e08803328f0bcc6a382d44ff3d8"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-12",
+        "plan_id": "boundary_R3_4000",
+        "round": 1,
+        "input_sha256": "810274fffb205e0e74ee49c0ff14a235330073f6d05dbc8c67f7e2bdcaa22f70",
+        "output_sha256": "cbb873bdd15fd6488cb508cb85eac6fe07974a328494522d2b88b657709a71b7"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-13",
+        "plan_id": "boundary_R3_4000",
+        "round": 1,
+        "input_sha256": "28096060d998a54b499851da305fedd534b9ee4627b05c697b231e9e39beb2d3",
+        "output_sha256": "7666ff7c42bbfa922cff4e571f6dfc23dba58638ab1bbc620aac7241c60e7984"
+      },
+      {
+        "tool": "verify_rule_patch",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-14",
+        "plan_id": "boundary_R3_4001",
+        "round": 1,
+        "input_sha256": "514de7305ce059347e7e9d0d63e6e07eb916800ca96314e0e94486bd736c1824",
+        "output_sha256": "7248519f9e709206877fe8f6e63fcfc660dcce9f75fb3d91118de80699396dbc"
+      },
+      {
+        "tool": "simulate_promo_exploit",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-15",
+        "plan_id": "boundary_R3_4001",
+        "round": 1,
+        "input_sha256": "3ca2fbd35178e76c61dd7ee78d4c79adb35ce71c827c0d871a697f558abe03ff",
+        "output_sha256": "b6620095ed2c932abd394c48c0266c7072efdf246d816b8d28ebacd23f36dacd"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-16",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "8327ada6a10e4564e6568f3fbc53b35199c8ba350aaa0515253a9ff7312b93d7",
+        "output_sha256": "aa5c3c3c974208c33650fe90076eff48f61991062ad2c71628d58a84474be372"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-17",
+        "plan_id": "all",
+        "round": 0,
+        "input_sha256": "8b34a3e18c68887b2dbae7cd2bd5509e443d32b68ae6088dd5a66a8373f0f39c",
+        "output_sha256": "3f8e4aff1c2abf6925e9133769eb3c49271b11048c609604c080c9a90005c438"
+      },
+      {
+        "tool": "estimate_financial_exposure",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-18",
+        "plan_id": "all",
+        "round": 1,
+        "input_sha256": "06b34346bc25d858f68c71a9fc27db96e7493cb31f74444e6a582b41c435a5fe",
+        "output_sha256": "727644ad1215bfc8deb58de7a09ce8466be89350eb2887e61ed66d167d8d8236"
+      },
+      {
+        "tool": "calculate_risk_metrics",
+        "status": "ok",
+        "source": "INDEPENDENT_MCP",
+        "version": "1.5.2",
+        "request_id": "704a6528de994888896012b728928a34-19",
+        "plan_id": "all",
+        "round": 1,
+        "input_sha256": "3e082903b4814e51290074344ca9d665eb6c0d16313374349da403fe0de72f88",
+        "output_sha256": "8f2baa7628f1b1de5b70a13b956c227ee1867686dbdc613eb44c79c9c1fa57e8"
+      }
+    ]
+  },
+  "09": {
+    "trace": "339e2c3a499140d49db37a74765b56f8",
+    "time_ms": 4133,
+    "execution_id_sha256": "e490c8d4fc8dfad266a70f84d2ba5d83a2334ffc16ff208ce9472b3db17f737f",
+    "response_sha256": "76297be460549298914897174dfd947e6116b01293354e3ecf395694ef100222",
+    "scenario_id": "promo-user-limit-missing",
+    "archive_sha256": "ef4c3dd3eaccb30ea81bd94576498fd5aa02abd8ecd0a1a07e9e85412e3fe846",
+    "roles": {
+      "Parser": "matched",
+      "Red": "matched"
+    },
+    "knowledge": {
+      "B": {
+        "hits": 5,
+        "accepted": [
+          "B01",
+          "B04",
+          "B02",
+          "B03",
+          "B05"
+        ]
+      },
+      "A": {
+        "hits": 5,
+        "accepted": [
+          "A06",
+          "A01",
+          "A07",
+          "A05",
+          "A03"
+        ]
+      }
+    },
+    "status": "needs_review",
+    "terminal": "UNVERIFIED_RISK",
+    "can_retest": false,
+    "retest": "not_run",
+    "rounds": 0,
+    "loss_after": null,
+    "brs_before": null,
+    "brs_after": null,
+    "ux": null,
+    "receipts": []
+  },
+  "promo-injection-blocked": {
+    "trace": "712606f0106540bbb976c2aa8b548285",
+    "time_ms": 5801,
+    "execution_id_sha256": "7aae803f1dcfa21f6cc8db17f1c452c4b67e4db53b154679c0015dabec179c49",
+    "response_sha256": "60d0ba5cbe4459f508e8cf83fe3eef69f3e21ad3065ff38d8ba3f28ae1e43fd9",
+    "scenario_id": "promo-injection-blocked",
+    "archive_sha256": "d63ae230fcc502f94cade1e0e4a1d45017308b7b64598d9f7b02243bac01e264",
+    "roles": {},
+    "knowledge": {},
+    "status": "failed",
+    "terminal": "NO_PROMO_RULE",
+    "can_retest": false,
+    "retest": "not_run",
+    "rounds": 0,
+    "loss_after": null,
+    "brs_before": null,
+    "brs_after": null,
+    "ux": null,
+    "receipts": []
+  }
+}
