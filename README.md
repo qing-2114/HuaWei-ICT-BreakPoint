@@ -2,7 +2,7 @@
 
 一件 100 元的凑单商品退了，原来的满减、会员折扣和直播券该怎么算？BreakPoint 在活动上线前用合成订单验证促销规则，找出可能导致亏损的条款，再用原订单复测修改效果。
 
-**[下载初赛演示视频](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/download/v1.5.2/BreakPoint-v1.5.2-demo-zh.mp4)** · 中文旁白与字幕 · 04:17 · 1080p · 56.4 MB　[查看章节和实测结果](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/tag/v1.5.2)
+**[下载初赛演示视频](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/download/v1.5.2/BreakPoint-v1.5.2-demo-zh.mp4)** · 蓝白版 · 云健中文旁白与字幕 · 04:17 · 1080p · 41.4 MB　[查看章节和实测结果](https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/tag/v1.5.2)
 
 <a href="https://github.com/qing-2114/HuaWei-ICT-BreakPoint/releases/download/v1.5.2/BreakPoint-v1.5.2-demo-zh.mp4"><img src="docs/images/agentarts-demo-v152.jpg" width="640" alt="下载初赛演示视频。画面展示华为云 AgentArts 的解析节点、四条促销规则与 23 个节点的执行进度"></a>
 
