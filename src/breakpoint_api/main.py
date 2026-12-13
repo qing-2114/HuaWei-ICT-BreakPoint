@@ -166,12 +166,23 @@ def chaos_job_status(job_id: str, x_caller_scope: str | None = Header(default=No
         ) from error
 
 
+@app.get("/runtimes/{runtime_name}/ping")
+def runtime_ping(runtime_name: str):
+    return {"status": "healthy", "runtime": runtime_name}
+
+
 @app.post("/invocations")
+@app.post("/runtimes/{runtime_name}/invocations")
 def invocations(
     payload: dict,
     request: Request,
+    runtime_name: str | None = None,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
     x_caller_scope: str | None = Header(default=None),
 ):
+    if isinstance(payload, dict) and payload.get("jsonrpc") == "2.0":
+        return mcp_endpoint(payload, authorization=authorization, x_api_key=x_api_key)
     try:
         output = orchestrator.invoke_runtime(payload, caller_scope=_caller(x_caller_scope))
     except (OrchestratorError, json.JSONDecodeError) as error:
@@ -200,8 +211,14 @@ def invocations(
 
 
 @app.post("/mcp")
-def mcp_endpoint(payload: dict, authorization: str | None = Header(default=None)):
-    if not verify_mcp_auth(authorization):
+@app.post("/runtimes/{runtime_name}/mcp")
+def mcp_endpoint(
+    payload: dict,
+    runtime_name: str | None = None,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
+    if not verify_mcp_auth(authorization, x_api_key):
         raise HTTPException(
             status_code=401,
             detail={"code": "MCP_AUTH_ERROR", "message": "MCP Bearer 鉴权失败"},
@@ -215,9 +232,11 @@ def mcp_endpoint(payload: dict, authorization: str | None = Header(default=None)
 def mount_frontend_if_configured(target_app: FastAPI) -> None:
     if os.getenv("BREAKPOINT_SERVE_FRONTEND", "").strip() != "1":
         return
-    dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-    if dist.is_dir():
-        target_app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+    for base in (Path(__file__).resolve().parents[2], Path.cwd()):
+        dist = base / "frontend" / "dist"
+        if dist.is_dir():
+            target_app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+            return
 
 
 mount_frontend_if_configured(app)

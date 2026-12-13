@@ -9,6 +9,7 @@ RUN npm run build
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src:/app \
     BREAKPOINT_API_HOST=0.0.0.0 \
     BREAKPOINT_API_PORT=8080 \
     BREAKPOINT_SERVE_FRONTEND=1
@@ -18,6 +19,6 @@ COPY src/ ./src/
 COPY agentarts/ ./agentarts/
 COPY examples/ ./examples/
 COPY --from=ui-builder /app/frontend/dist ./frontend/dist
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir -e .
 EXPOSE 8080
 CMD ["breakpoint-api"]

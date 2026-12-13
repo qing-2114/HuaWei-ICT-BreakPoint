@@ -353,6 +353,20 @@ def test_mcp_http_jsonrpc_and_auth():
             headers={"Authorization": "Bearer secret-token-test"},
         )
         assert allowed.status_code == 200
+        by_key = client.post(
+            "/runtimes/breakpoint/invocations",
+            json={"jsonrpc": "2.0", "id": 5, "method": "tools/list"},
+            headers={"X-Api-Key": "secret-token-test"},
+        )
+        assert by_key.status_code == 200
+        assert len(by_key.json()["result"]["tools"]) == 4
+        by_mcp = client.post(
+            "/runtimes/breakpoint/mcp",
+            json={"jsonrpc": "2.0", "id": 6, "method": "ping"},
+            headers={"Authorization": "Bearer secret-token-test"},
+        )
+        assert by_mcp.status_code == 200
+        assert client.get("/runtimes/breakpoint/ping").json()["status"] == "healthy"
 
 
 def test_agentarts_client_unconfigured_sse_auth_and_secret_redaction():
