@@ -1,5 +1,7 @@
 # BreakPoint 方案完成度验收与 AgentArts 部署说明
 
+[跨区访问及云端复测](delivery_v152.md)分别记录 Linux 客户端直连指挥台与 AgentArts 五次同模型试运行。独立草稿只用于合成案例，不占用生产工作流。现场展示若查阅旧生产回执，按当次请求编号核对。
+
 ## v1.5.2 现场操作
 
 1. 以 [README](../README.md) 完成构建。私有环境中的 BREAKPOINT_CONSOLE_URL 指向华为云指挥台 HTTPS 运行时。双击「现场演示.command」启动随机回环端口，或执行 `python -m tools.demo remote --check`。地址、密钥和原生回导文件不得提交仓库。
