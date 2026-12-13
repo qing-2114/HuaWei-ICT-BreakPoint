@@ -890,6 +890,45 @@ def test_proposal_is_server_owned(canvas_cases, cloud):
         assert row["patch"]["operation"] == "unchanged"
 
 
+@pytest.mark.parametrize("name", ["promo-demo-001", "promo-mixed-check", "promo-cost-6400"])
+@pytest.mark.parametrize("asynchronous", [True, False])
+def test_integral_json_metrics_from_agentarts(canvas_cases, name, asynchronous):
+    body, raw = canvas_cases[name]
+
+    def wire_number(token):
+        value = float(token)
+        return int(value) if value.is_integer() else value
+
+    received = json.loads(json.dumps(raw), parse_float=wire_number)
+    scope = f"metric-{name}-{asynchronous}"
+    with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=received):
+        code, attack = submit("attack", body, scope, asynchronous)
+        assert code == 200 and attack["can_retest"]
+        code, result = submit("retest", resubmit(attack), scope, asynchronous)
+        assert code == 200 and result["retest_status"] == raw["retest_status"]
+        if name == "promo-cost-6400":
+            assert result["error"]["code"] == "MAX_RETRY_EXCEEDED"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("exposure_reduction_rate", True, 1.0),
+        ("exposure_reduction_rate", "1", 1.0),
+        ("ux_preservation_score", 1, 0.8),
+        ("brs_score_before", 71, 71.01),
+        ("final_paid_cents", 26800.0, 26800),
+        ("normal_user_scenarios_total", 5.0, 5),
+        ("retest_passed", 1, True),
+    ],
+)
+def test_evidence_keeps_strict_values_and_units(key, value, expected):
+    from breakpoint_api.evidence import EvidenceConflict, check_fields
+
+    with pytest.raises(EvidenceConflict):
+        check_fields({"nested": {key: value}}, {"nested": {key: expected}}, "refund")
+
+
 @pytest.mark.parametrize("asynchronous", [True, False])
 @pytest.mark.parametrize(
     "case",
