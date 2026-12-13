@@ -252,7 +252,7 @@ test('无亏损的退款差额转复核，舍入偏差按符号导出', async ({
 })
 
 test('回环工作流经实际 MCP 服务复算并导出，整组回执缺失时禁止签收', async ({ page }) => {
-  await page.goto('http://127.0.0.1:4190/')
+  await page.goto('http://127.0.0.1:4188/')
   await page.selectOption('#mode', 'agentarts')
   await page.selectOption('#preset', 'promo-demo-001')
   await page.click('#run')
@@ -280,7 +280,7 @@ test('回环工作流经实际 MCP 服务复算并导出，整组回执缺失时
 })
 
 test('断网后只重查原任务，移除独立复算声明和全部回执仍阻断', async ({ page }) => {
-  await page.goto('http://127.0.0.1:4190/')
+  await page.goto('http://127.0.0.1:4188/')
   await page.selectOption('#mode', 'agentarts')
   await expect(page.locator('#runtime-badge')).toContainText('独立 MCP 已配置')
   await page.selectOption('#preset', 'promo-demo-001')
@@ -318,7 +318,7 @@ test('断网后只重查原任务，移除独立复算声明和全部回执仍�
 })
 
 test('工作流配置变更时重新检查，不沿用旧状态启动云任务', async ({ page }) => {
-  await page.goto('http://127.0.0.1:4190/')
+  await page.goto('http://127.0.0.1:4188/')
   await page.selectOption('#mode', 'agentarts')
   await expect(page.locator('#runtime-badge')).toContainText('独立 MCP 已配置')
   const posts = []

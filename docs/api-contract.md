@@ -108,7 +108,7 @@ They do not demonstrate a tool call by a canvas node, authenticate an exported
 file or certify a manually edited patch.
 
 Run `npm run check` from frontend to exercise the async browser flow. Its
-second server on loopback port 4190 uses synthetic votes, actual local node
+second server on loopback port 4188 uses synthetic votes, actual local node
 code and the HTTP MCP handler. The fixture is only for tests. Use the
 v1.5.1 release checkout when checking archived v1.5.1 static asset digests.
 

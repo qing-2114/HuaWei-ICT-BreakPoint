@@ -292,7 +292,8 @@ export function render(state) {
   const canRound2 = !isApi && !isMock && Boolean(r?.can_retry)
   const retestBtn = el('retest')
   retestBtn.hidden = !(canRound1 || canRound2)
-  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测' : '应用补丁并复测'
+  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测'
+    : isCloud && a?.mcp_verification ? '查看画布已完成的 ' + a.mcp_verification.rounds + ' 轮复测' : '应用补丁并复测'
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
   el('hint').textContent = busy

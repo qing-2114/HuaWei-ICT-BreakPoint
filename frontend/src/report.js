@@ -99,7 +99,7 @@ ${list(patches, patch => `${line(patch.target_rule_id)}${patch.plan_id ? ` [${li
 
 ${r.next_patches?.length ? '## 下一轮建议（尚未复测）\n\n' + list(r.next_patches, p => line(p.plan_id + ' · ' + p.after_text)) : ''}
 
-## 复测：${verdict}${r.retest_mode === 'cloud_verified_replay' ? '（查看已完成复测）' : ''}
+## 复测：${verdict}${r.retest_mode === 'cloud_verified_replay' ? '（查看已完成复测）' : r.retest_mode === 'local_reverified_after_edit' ? '（手动修改后由本地重新计算）' : ''}
 
 ${line(r.retest_summary)}
 

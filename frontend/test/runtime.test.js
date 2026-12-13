@@ -356,6 +356,7 @@ test('独立复算必须关联同一请求并覆盖原计划与轮次，冲突�
   state.attack.role_checks = { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }
   const trace = 'a'.repeat(32)
   state.attack.trace_ref = state.retest.trace_ref = 'agentarts:' + trace
+  state.retest.retest_mode = 'cloud_verified_replay'
   state.attack.mcp_verification = { rounds: 1, release_version: '1.5.1' }
   state.attack.independent_mcp = [
     ['p1', 0, 'simulate_promo_exploit'], ['p1', 1, 'verify_rule_patch'], ['p1', 1, 'simulate_promo_exploit'],
@@ -365,6 +366,20 @@ test('独立复算必须关联同一请求并覆盖原计划与轮次，冲突�
     input_sha256: 'b'.repeat(64), output_sha256: 'e'.repeat(64), status: 'ok', source: 'INDEPENDENT_MCP', version: '1.5.1' }))
   assert.equal(checkedReport(state), state)
   assert.match(markdown(state), /独立 MCP 复算已匹配/)
+  for (const change of [
+    pair => { pair.retest.trace_ref = 'agentarts:' + 'c'.repeat(32) },
+    pair => { delete pair.retest.retest_mode },
+    pair => { delete pair.attack.role_checks },
+    pair => { pair.retest.execution_mode = 'local_mcp' }
+  ]) {
+    const pair = structuredClone(state)
+    change(pair)
+    assert.equal(checkedReport(pair).attack.can_retest, false)
+    assert.doesNotMatch(markdown(pair), /复算已匹配|复测：通过/)
+  }
+  const edited = structuredClone(state)
+  edited.retest.retest_mode = 'local_reverified_after_edit'
+  assert.match(markdown(edited), /手动修改后由本地重新计算/)
   for (const edit of [
     rows => rows.pop(),
     rows => rows.forEach(row => { row.version = '1.5.0' }),

@@ -234,7 +234,7 @@ function validateChaosAttack(data, body, verifier) {
     data.candidates.every(c => c.status === 'candidate'), '攻击状态与裁决')
   validateInput(data, body)
   validateScore(data, 'before')
-  if (data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
+  if (data.mcp_verification || data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
     check(data.execution_mode === 'agentarts_cloud' &&
       same(data.role_checks, { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }), '画布角色裁决')
   }
@@ -303,6 +303,13 @@ function validateChaosRetest(data, body, attack) {
   validateScore(data, 'after')
   check(data.scenario_id === body.scenario_id && data.attack_snapshot_id &&
     data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
+  if (attack?.mcp_verification) {
+    check(data.execution_mode === 'agentarts_cloud' && data.trace_ref === attack.trace_ref, '独立复算请求关联')
+    check(['cloud_verified_replay', 'local_reverified_after_edit'].includes(data.retest_mode), '独立复算复测方式')
+    if (data.retest_mode === 'cloud_verified_replay') {
+      check(data.round_count === attack.mcp_verification.rounds && body.target_round === 1, '画布复测轮次')
+    }
+  }
   check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
   check(data.random_seed === body.random_seed, '复测种子')
   validateExposure(data.simulation_params_before, attack ?? data)
