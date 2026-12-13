@@ -98,4 +98,4 @@ See [`docs/deployment_and_acceptance.md`](docs/deployment_and_acceptance.md), [`
 
 完成前端构建后，在本机私有 `.env` 设置 `BREAKPOINT_CONSOLE_URL`。双击根目录的「现场演示.command」或运行 `.venv/bin/python -m tools.demo remote`。启动前核对指挥台版本、入口和 JS/CSS 摘要，使用随机回环端口。默认通道在华为云容器内计算。远端预检失败时，按 L 可明确选择隔离的本机计算，已提交的请求不会自动重发。按 Control-C 结束。
 
-`python -m tools.demo local --check` 核验本机模式，`remote --check` 核验公网容器，`bridge --check` 另要求工作流与独立 MCP 均已配置。后者仅代表配置可用，实际模型调用需要选择桥接通道。对导出为环境变量的公网入口运行 `python -m tools.demo_probe --business --count 3 --interval 10`，首尾以合成订单核验容器内 MCP、跨会话拒绝与复测幂等，中间检查版本和静态资源。每行记录一个采样点，任一失败则退出码非零。GitHub Actions 的 Console acceptance 在 main 手动触发，仅读取临时仓库密文 BP_ACCEPTANCE_ENDPOINT。不要在其中存放鉴权参数。
+`python -m tools.demo local --check` 核验本机模式，`remote --check` 核验公网容器，`bridge --check` 另要求工作流与独立 MCP 均已配置。后者仅代表配置可用，实际模型调用需要选择桥接通道。对导出为环境变量的公网入口运行 `python -m tools.demo_probe --business --count 3 --interval 10`，首尾以合成订单核验容器内 MCP、跨会话拒绝与复测幂等，中间检查版本和静态资源。每行记录一个采样点，任一失败则退出码非零。独立验收机可在同一版本执行上述探针，无需开发机代理。
