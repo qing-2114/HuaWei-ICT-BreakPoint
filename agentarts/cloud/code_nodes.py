@@ -109,6 +109,7 @@ def main(args: dict) -> dict:
             raise ValueError('invalid')
         if 'synthetic_state' in x and not isinstance(x['synthetic_state'],dict):
             raise ValueError('invalid state')
+        d.update(scenario_id=x['scenario_id'],rule_version=v)
         parsed=parse_fixture(raw)
         if sensitive(raw) or parsed['reason']!='OK' or len(parsed['parsed_rules'])>64:
             fail(d,'NO_PROMO_RULE','failed')
@@ -430,7 +431,13 @@ if d['status']=='running':
     task=pack(dict(verification=verification,after=after,require_zero_loss=not d.get('extended',False)))
 return {'state':pack(d),'task':task}
 """)
-final = body("""
+reporting = read("src/breakpoint_api/reporting.py")
+report_helpers = (
+    p[p.index("def _round_half_up("):p.index("def _calculate(")]
+    + p[p.index("def _promotional_total("):p.index("def simulate_promo_exploit(")]
+    + reporting[reporting.index("BRS_VERSION ="):]
+)
+final = report_helpers + body("""
 if d['status']=='running':
     v=d['verification']
     zero_loss=True if d.get('extended') else d['simulation_after']['merchant_loss_cents']==0
@@ -459,6 +466,19 @@ if 'exposure_after' in d:
     out['hourly_loss_curve_after']=[h['max_loss_cents'] for h in d['exposure_after']['hourly_series']]
 if d.get('risk_before'):
     out['brs_components']=d['risk_before']['brs_components']
+out.update(brs_basis=BRS_BASIS,brs_version=BRS_VERSION,brs_score_before=None,brs_score_after=None,brs_components=None,brs_components_before=None,brs_components_after=None)
+if d.get('rounds') and d.get('retest_status') in ('passed','failed') and d.get('max_loss_after_cents') is not None:
+    count=len(d['attack_plans'])
+    cap=d['request']['business_params']['budget_cap_cents']
+    before,parts=compute_brs_components(d['max_loss_before_cents'],cap,len(out['vulnerabilities']),count)
+    post,after_parts=compute_brs_components(d['max_loss_after_cents'],cap,len(d['verification']['remaining_attack_paths']),count)
+    out.update(brs_score_before=before,brs_components=parts,brs_components_before=parts,brs_score_after=post,brs_components_after=after_parts)
+for sample in d.get('simulations',[]):
+    audit=refund_audit(sample['request'],sample['result'])
+    if audit:
+        out['refund_audit']=audit
+for finding in out.get('vulnerabilities',[]):
+    finding['title']=finding_title(finding['evidence']['result'],finding.get('title') or '已验证规则违规')
 if out.get('vulnerabilities'):
     primary=max(out['vulnerabilities'],key=lambda row:row['evidence']['result']['exploit_gain_cents'])['evidence']['result']
     out['merchant_loss_before_cents']=primary['merchant_loss_cents']
@@ -474,6 +494,8 @@ if d['status']=='completed':
     msg='合成订单复测通过。已修复'+str(len(out['vulnerabilities']))+'条漏洞，商家单笔亏损从'+str(out['merchant_loss_before_cents'])+'分降至'+str(out['merchant_loss_after_cents'])+'分。正常用户样本保留'+str(v['normal_user_scenarios_preserved'])+'/'+str(v['normal_user_scenarios_total'])+'。补丁尚需业务和法务审核。'
 else:
     msg=tips.get(code,'请人工复核。')
+    if code=='UNVERIFIED_RISK' and out.get('refund_audit') and not out['refund_audit']['high_risk']:
+        msg=out['refund_audit']['reason']
 return {'result':pack(dict(summary=msg,**out))}
 """)
 

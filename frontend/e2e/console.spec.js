@@ -57,12 +57,15 @@ test('默认攻防工作流模式：预置主案例攻防、两轮累计退货�
   await expect(page.locator('#status')).toHaveText('复测通过')
   await expect(page.locator('#feed del')).toContainText('支持部分退货')
   await expect(page.locator('#metrics polyline')).toHaveCount(2)
-  await expect(page.locator('#metrics')).toContainText('4 / 5')
+  for (const label of ['实付 ¥268.00', '退款 ¥100.00', '分摊 ¥67.00', '重算 ¥88.00', '¥33.00', '¥12.00', '成本 ¥180.00']) {
+    await expect(page.locator('#feed')).toContainText(label)
+  }
+  for (const label of ['BRS-1.0', '48.55', '4 / 5']) await expect(page.locator('#metrics')).toContainText(label)
   await expect(page.locator('#metrics')).toContainText('80%')
   await fits(page)
   await page.screenshot({ path: info.outputPath('chaos-main.png'), fullPage: true })
   const md = await save(page, 'md')
-  for (const token of ['LOCAL\\_REAL\\_MCP', 'v1 → v2', '4/5', '10000']) expect(md).toContain(token)
+  for (const token of ['LOCAL\\_REAL\\_MCP', 'v1 → v2', '4/5', '10000', '退款依据', '48.55 → 10', 'BRS-1.0']) expect(md).toContain(token)
 
   await page.selectOption('#preset', 'promo-cumulative-returns')
   await page.click('#run')
@@ -225,5 +228,25 @@ test('限次合法订单、预算和赠品冲突不生成通过报告', async ({
     const md = await save(page, 'md')
     expect(md).toContain(label)
     expect(md).not.toContain('复测：通过')
+  }
+})
+
+test('无亏损的退款差额转复核，舍入偏差按符号导出', async ({ page }) => {
+  await page.fill('#cost', '56')
+  await page.click('#run')
+  await expect(page.locator('#feed')).toContainText('未形成会计亏损')
+  await expect(page.locator('#metrics')).toContainText('证据不足，未评分')
+  await expect(page.locator('#retest')).toBeHidden()
+  for (const [rate, amount, direction] of [['88', '300.02', '多付'], ['8.75', '333.33', '少付']]) {
+    await page.selectOption('#preset', 'promo-boundary-floor')
+    await page.fill('#rules', '会员' + rate + '折；会员' + rate + '折；舍入边界。')
+    await page.fill('#amount', amount)
+    await page.locator('#state-box').evaluate(el => { el.open = true })
+    await page.fill('#synthetic-state', JSON.stringify({ boundary: { max_rounding_delta_cents: 0, enforced: false } }))
+    await page.click('#run')
+    const title = '舍入偏差，用户' + direction + ' 1 分'
+    await expect(page.locator('#feed')).toContainText(title)
+    expect(await save(page, 'md')).toContain(title)
+    expect(await save(page, 'json')).toContain(title)
   }
 })

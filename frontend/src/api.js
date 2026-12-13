@@ -35,14 +35,30 @@ function exposure(data, params) {
     keys.every(k => data[k] === series.at(-1)[k]), '敞口模拟金额或曲线')
 }
 
+function validateRefund(a, result) {
+  if (!a) return
+  check([a.paid_cents, a.refund_cents, a.allocated_cents, a.recalculated_cents,
+    a.retained_cost_cents, a.merchant_loss_cents].every(natural) &&
+    a.refund_cents - a.allocated_cents === a.allocation_delta_cents &&
+    a.refund_cents - a.recalculated_cents === a.recalculation_delta_cents &&
+    a.paid_cents - a.refund_cents === a.merchant_net_cents &&
+    Math.max(0, a.retained_cost_cents - a.merchant_net_cents) === a.merchant_loss_cents &&
+    typeof a.reason === 'string', '退款复算')
+  if (result) check(result.final_paid_cents === a.paid_cents && result.refund_cents === a.refund_cents &&
+    result.merchant_loss_cents === a.merchant_loss_cents &&
+    a.high_risk === (result.exploit_gain_cents > 0 && result.merchant_loss_cents > 0), '退款依据')
+}
+
 function assessment(data, body) {
+  validateRefund(data.refund_audit, data.result)
   const r = data.result
   check(data.rule_version === body.rule_version && data.status === 'completed' && r.valid === true, '规则版本或计算状态')
   check([r.final_paid_cents, r.refund_cents, r.exploit_gain_cents, r.merchant_loss_cents].every(natural) &&
     [r.merchant_net_cents, r.merchant_profit_cents].every(Number.isSafeInteger) &&
     r.merchant_net_cents === r.final_paid_cents - r.refund_cents &&
     r.merchant_loss_cents === Math.max(0, -r.merchant_profit_cents), '金额（整数分）')
-  check(strings(r.assumptions) && data.evidence_status === (r.exploit_gain_cents > 0 ? 'verified' : 'not_reproduced'), '证据状态')
+  const status = r.exploit_gain_cents === 0 ? 'not_reproduced' : data.refund_audit && !r.merchant_loss_cents ? 'review' : 'verified'
+  check(strings(r.assumptions) && data.evidence_status === status, '证据状态')
   if (body.exposure) exposure(r.exposure, body.exposure)
   else check(r.exposure == null, '未请求敞口模拟')
 }
@@ -172,6 +188,8 @@ function validateChaosAttack(data, body) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
   check(Array.isArray(data.vulnerabilities) && Array.isArray(data.candidates), '漏洞与候选数组')
+  validateRefund(data.refund_audit, data.vulnerabilities.find(v =>
+    v.proof?.input?.exploit_action === 'partial_refund')?.recalculated)
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
   if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return

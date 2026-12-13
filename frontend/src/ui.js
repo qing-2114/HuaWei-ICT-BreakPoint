@@ -1,6 +1,6 @@
 import preset from '../../examples/main_case.json' with { type: 'json' }
 import { checkedReport } from './api.js'
-import { apiSections } from './report.js'
+import { apiSections, refundLines, scores } from './report.js'
 
 const el = id => document.getElementById(id)
 const all = query => document.querySelectorAll(query)
@@ -168,10 +168,11 @@ function metrics(a, r) {
   const ledger = tools.length
     ? `<details><summary>确定性工具调用记录（${tools.length}）</summary><div class="tag-row">${tools.map(t => badge(`${t.tool}: ${t.status}`, t.status === 'ok' ? 'good' : 'medium')).join('')}</div></details>`
     : ''
-  return `${row('BRS 风险分', '补丁前', '补丁后')}${row('总分 / 100', a?.brs_score_before, r?.brs_score_after)}
-    <details><summary>分项与权重</summary>${Object.entries(parts).map(([key, name]) => row(name, a?.brs_components_before?.[key], r?.brs_components_after?.[key])).join('')}</details>
+  const score = scores(a, r)
+  return `<p>${escape(score.label)}</p>${row('BRS 风险分', '补丁前', '补丁后')}${row('总分 / 100', score.before?.brs_score_before, score.after?.brs_score_after)}
+    <details><summary>分项与权重</summary>${Object.entries(parts).map(([key, name]) => row(name, score.before?.brs_components_before?.[key], score.after?.brs_components_after?.[key])).join('')}</details>
     <h3>模拟资金敞口</h3><p>${escape(a?.disclaimer || '按参数估算，不代表实际损失')}</p>
-    ${a?.loss_source ? row('单笔套利收益', money(a.simulation_params?.loss_per_order_cents), money(r?.simulation_params?.loss_per_order_cents)) : ''}
+    ${a?.loss_source ? row('单笔模拟敞口基数', money(a.simulation_params?.loss_per_order_cents), money(r?.simulation_params?.loss_per_order_cents)) : ''}
     ${curve(a?.hourly_loss_curve_before ?? [], r?.hourly_loss_curve_after ?? [])}
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
@@ -247,7 +248,7 @@ export function render(state) {
   const isApi = mode === 'api'
   const isMock = mode === 'mock'
   const isCloud = mode === 'agentarts'
-  const review = (r ?? a)?.status === 'needs_review' || (isApi && r && !r.result.retest_passed)
+  const review = (r ?? a)?.status === 'needs_review' || (isApi && (a?.evidence_status === 'review' || (r && !r.result.retest_passed)))
   const failed = (r ?? a)?.status === 'failed'
   const verdict = failed ? '执行阻断' : review ? '需人工复核' : isApi && r ? '复测通过' : { passed: '复测通过', failed: '复测未通过', needs_review: '需人工复核' }[r?.retest_status]
   const status = progress || (error ? '执行失败' : verdict || (a ? '评估完成' : '待启动'))
@@ -292,6 +293,8 @@ export function render(state) {
   renderStages(mode, a, r)
   el('parsed').innerHTML = isApi ? '' : rules(a)
   if (isApi) return renderApi(input, a, r)
-  el('feed').innerHTML = feed(a, r, verdict)
+  const audit = a?.refund_audit
+    ? '<h3>退款依据</h3>' + refundLines(a.refund_audit).map(t => `<p>${escape(t)}</p>`).join('') : ''
+  el('feed').innerHTML = audit + feed(a, r, verdict)
   el('metrics').innerHTML = metrics(a, r)
 }

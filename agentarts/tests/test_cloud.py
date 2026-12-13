@@ -205,7 +205,11 @@ class SnapshotTests(unittest.TestCase):
             v["evidence"]["result"],
         )
         self.assertEqual(main["ux_preservation_score"], 0.8)
-        self.assertEqual(main["brs_score_before"], 71)
+        self.assertEqual(main["brs_score_before"], 48.55)
+        self.assertEqual(main["brs_score_after"], 10)
+        self.assertEqual(main["brs_version"], "BRS-1.0")
+        self.assertEqual(main["refund_audit"]["allocated_cents"], 6700)
+        self.assertEqual(main["refund_audit"]["recalculated_cents"], 8800)
         self.assertEqual(main["retest_status"], "passed")
         request = deepcopy(req)
         request["business_params"]["cost_ratio_bps"] = 6400

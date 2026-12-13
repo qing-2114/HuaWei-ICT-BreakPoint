@@ -11,16 +11,24 @@ from pathlib import Path
 from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflow
 from breakpoint_api.evidence import (
     EvidenceConflict,
-    compute_brs_components,
     confirm_attack,
     confirm_cloud,
     confirm_ready,
     evaluate_round,
     require,
+    scenario_plans,
     suggestion,
     valid_curve,
     worst_result,
 )
+from breakpoint_api.reporting import (
+    BRS_BASIS,
+    BRS_VERSION,
+    compute_brs_components,
+    finding_title,
+    refund_audit,
+)
+from breakpoint_mcp.promo import simulate_promo_exploit
 from breakpoint_mcp.risk import estimate_financial_exposure
 
 _FILE_ROOT = Path(__file__).resolve().parents[2]
@@ -253,7 +261,9 @@ def _normalize_extended_attack(report, workflow_input):
                 {
                     "plan_id": row["plan_id"],
                     "rule_id": row["rule_id"],
-                    "title": f"{plan.get('strategy', 'promo')} 策略复现套利差额",
+                    "title": finding_title(
+                        row["evidence"], f"{plan.get('strategy', 'promo')} 规则违规"
+                    ),
                     "severity": "high",
                     "status": row.get("status"),
                     "steps": plan.get("steps", []),
@@ -817,6 +827,35 @@ class ChaosOrchestrator:
             plans = {}
             replay = []
             attack["evidence_verified"] = False
+        attack.update(brs_version=BRS_VERSION, brs_basis=BRS_BASIS)
+        attack["assumptions"] = [
+            item for item in attack.get("assumptions") or [] if "BRS" not in item
+        ]
+        if attack["can_retest"]:
+            attack["brs_score_before"], attack["brs_components_before"] = compute_brs_components(
+                attack["max_loss_before_cents"],
+                attack["business_params"]["budget_cap_cents"],
+                len(plans),
+                len(attack["attack_plans"]),
+            )
+            for item in attack["vulnerabilities"]:
+                item["title"] = finding_title(item["recalculated"], item["title"])
+        else:
+            attack.update(brs_score_before=None, brs_components_before=None)
+        if (
+            attack["can_retest"] or (attack.get("error") or {}).get("code") == "UNVERIFIED_RISK"
+        ) and not _agentarts()["is_extended_payload"](workflow):
+            for plan in scenario_plans(workflow)[1]:
+                order = plan.get("simulate_promo_exploit")
+                if not order or plan["strategy"] != "partial_refund":
+                    continue
+                audit = refund_audit(order, simulate_promo_exploit(order))
+                attack["refund_audit"] = audit
+                if not audit["high_risk"] and audit["allocation_delta_cents"] > 0:
+                    attack["message"] = audit["reason"]
+                    for cand in attack["candidates"]:
+                        if cand["plan_id"] == plan["plan_id"]:
+                            cand["title"] = audit["reason"]
         with self._lock:
             if self._generations[key] != generation:
                 raise OrchestratorError("STALE_SNAPSHOT", "已有更新的攻击请求，丢弃旧结果", 409)
@@ -1001,6 +1040,8 @@ class ChaosOrchestrator:
                 "raw_rule_text",
                 "scenario_type",
                 "synthetic_state",
+                "brs_basis",
+                "brs_version",
                 "brs_components_before",
                 "disclaimer",
                 "trace_ref",

@@ -15,6 +15,7 @@ from breakpoint_api.benchmark import run_benchmark
 from breakpoint_api.mcp_http import handle_mcp_request, verify_mcp_auth
 from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
 from breakpoint_api.presets import PRESETS
+from breakpoint_api.reporting import refund_audit
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import estimate_financial_exposure
 
@@ -105,13 +106,19 @@ def ping():
 def attack(request: AttackRequest):
     try:
         result = simulate_promo_exploit(request.calculation)
+        audit = refund_audit(request.calculation, result)
         if request.exposure is not None:
             result["exposure"] = estimate_financial_exposure(request.exposure)
         return {
             "scenario_id": request.scenario_id,
             "rule_version": request.rule_version,
             "status": "completed",
-            "evidence_status": "verified" if result["exploit_gain_cents"] > 0 else "not_reproduced",
+            "refund_audit": audit,
+            "evidence_status": "review"
+            if audit and not audit["high_risk"] and result["exploit_gain_cents"] > 0
+            else "verified"
+            if result["exploit_gain_cents"] > 0
+            else "not_reproduced",
             "result": result,
         }
     except ValueError as error:

@@ -991,7 +991,7 @@ def test_bad_canvas_cannot_pass(canvas_cases, case, asynchronous):
     elif case == "brs":
         raw["brs_score_before"] = 98765
     elif case == "brs_part":
-        raw["brs_components"]["financial_exposure_score"] += 1
+        raw["brs_components"]["exposure"] += 1
     elif case == "swap_attack":
         other = raw["vulnerabilities"][1]["evidence"]
         evidence["result"], other["result"] = other["result"], evidence["result"]
@@ -1525,3 +1525,78 @@ def test_policy_conflict_keeps_other_evidence_without_signoff(canvas_cases):
         assert [v["plan_id"] for v in a["vulnerabilities"]] == ["stock_R4"]
         assert a["candidates"][0]["missing_evidence_code"] == "LIMIT_MISMATCH"
         assert not a["blue_patches"]
+
+
+@pytest.mark.parametrize(
+    ("bps", "loss"), [(5000, 0), (5600, 0), (5601, 3), (6000, 1200), (6400, 2400)]
+)
+def test_refund_bases_and_loss_gate(bps, loss):
+    from agentarts.tests.test_cloud import SnapshotTests
+
+    SnapshotTests.setUpClass()
+    request = {
+        **MAIN_ATTACK,
+        "business_params": {**MAIN_ATTACK["business_params"], "cost_ratio_bps": bps},
+    }
+    sid = f"cost-{bps}"
+    raw = SnapshotTests().replay(
+        json.dumps({"scenario_id": sid, "rule_version": "v1", "request": request})
+    )
+    audit = raw["refund_audit"]
+    assert [
+        audit[k + "_cents"]
+        for k in (
+            "paid",
+            "refund",
+            "allocated",
+            "recalculated",
+            "allocation_delta",
+            "recalculation_delta",
+            "merchant_net",
+            "merchant_loss",
+        )
+    ] == [26800, 10000, 6700, 8800, 3300, 1200, 16800, loss]
+    assert audit["high_risk"] == bool(loss)
+    for mode in ("local_mcp", "agentarts_cloud"):
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            code, a = submit(
+                "attack", dict(request, execution_mode=mode, scenario_id=sid), sid, False
+            )
+        assert code == 200 and a["refund_audit"] == audit
+        assert a["can_retest"] == bool(loss)
+        assert a["brs_version"] == raw["brs_version"] == "BRS-1.0"
+        assert a["brs_score_before"] == raw["brs_score_before"] == (48.55 if loss else None)
+
+
+@pytest.mark.parametrize(
+    ("rate", "paid", "direction"), [("88", 30003, "多付"), ("8.75", 33333, "少付")]
+)
+@pytest.mark.parametrize("tolerance", [0, 1])
+def test_signed_rounding_evidence(rate, paid, direction, tolerance):
+    from agentarts.tests.test_cloud import SnapshotTests
+
+    SnapshotTests.setUpClass()
+    request = {
+        **MAIN_ATTACK,
+        "raw_rule_text": f"会员{rate}折；会员{rate}折；舍入边界。",
+        "business_params": {**MAIN_ATTACK["business_params"], "average_order_value_cents": paid},
+    }
+    state = {"boundary": {"max_rounding_delta_cents": tolerance, "enforced": False}}
+    sid = "signed-boundary"
+    raw = SnapshotTests().replay(
+        json.dumps(
+            {"scenario_id": sid, "rule_version": "v1", "request": request, "synthetic_state": state}
+        )
+    )
+    for mode in ("local_mcp", "agentarts_cloud"):
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            code, a = submit(
+                "attack",
+                dict(request, execution_mode=mode, scenario_id=sid, synthetic_state=state),
+                sid,
+                False,
+            )
+        assert code == 200
+        titles = [v["title"] for v in a["vulnerabilities"]]
+        assert titles == [v["title"] for v in raw["vulnerabilities"]]
+        assert set(titles) == (set() if tolerance else {f"舍入偏差，用户{direction} 1 分"})
