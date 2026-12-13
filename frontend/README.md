@@ -49,8 +49,8 @@ $env:BREAKPOINT_CONSOLE_URL = 'https://gateway.region.huaweicloud-agentarts.com/
 
 ## 验收与排查
 
-1. 检查当前入口下的 `/health` 是否返回 `{"status":"ok"}`。查看 `/api/v1/chaos/runtime/status`，分别核实 `local_mcp.ready` 和 `agentarts.configured`。若后者为 `false`，默认通道仍可运行，工作流桥接会提示未配置。
-2. 保持默认通道，选择主案例，依次点击「启动攻防」「应用补丁并复测」。预期风险分 71 → 10、正常样本保留 4/5。选择累计退货案例可验证两轮复测。高成本 6400 bps 案例应在两轮后转人工复核。
+1. 检查当前入口下的 `/health` 是否返回 `{"status":"ok"}`。查看 `/api/v1/chaos/runtime/status`，确认 `release_version=1.5.1`，分别核实 `local_mcp.ready` 和 `agentarts.configured`。若后者为 `false`，默认通道仍可运行，工作流桥接会提示未配置。
+2. 保持默认通道，选择主案例，依次点击「启动攻防」「应用补丁并复测」。预期 BRS-1.0 风险分 48.55 → 10、正常样本保留 4/5。选择累计退货案例可验证两轮复测。高成本 6400 bps 案例应在两轮后转人工复核。同一会话导出 JSON、Markdown 和打印样张，核对场景编号、复测状态、峰值和体验保留率。生产云通道仍受 B04 阻断，详见[审查报告](../docs/review_v1.5.1.md)。
 3. 点击「运行全套基准」查看 15 组明细。导出报告时，`LOCAL_REAL_MCP` 表示后端进程内计算，不能据此认定已调用独立 MCP 服务或低代码工作流。
 4. 直接访问云端运行时出现 `Session ID not found` 时，改从本机代理入口打开。若遇到 401 或 403，核实运行时的访问要求和页面来源。若遇到 502，检查网关、运行时状态和上游 JSON 响应。快照过期或出现 409 冲突时重新评估。
 

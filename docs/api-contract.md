@@ -1,6 +1,6 @@
 # BreakPoint API contract v1
 
-All money values are integer CNY cents. The API executes local deterministic calculation functions only. No real orders, refunds, or production changes are performed. An API completion indicates that the supplied deterministic calculation ran; it does not claim an AgentArts workflow ran.
+All money values are integer CNY cents. The /v1 calculation endpoints execute deterministic functions. The /api/v1/chaos endpoints also support workflow orchestration. No real orders, refunds, or production changes are performed. An API completion indicates that the supplied deterministic calculation ran; it does not claim an AgentArts workflow ran.
 
 ## Run
 
@@ -50,9 +50,15 @@ Unknown top-level request fields are rejected. API keys are not accepted by thes
 
 `breakpoint-mcp` starts the stdio MCP server and exposes `simulate_promo_exploit`, `estimate_financial_exposure`, `verify_rule_patch`, and `calculate_risk_metrics`. Tool payload schemas and outputs are validated by the functions in `src/breakpoint_mcp`.
 
-## Current integration boundary
+## Runtime and workflow contract for v1.5.1
 
-The AgentArts account, workflow ID, credential, and reachable MCP deployment are not available in this repository. The HTTP bridge is synchronous and does not yet create or poll task IDs. This build does not call an external AgentArts runtime. It provides deterministic API/MCP endpoints and an explicit boundary so a later authenticated adapter can be added against account-verified Huawei Cloud API details. Never put a platform token in the browser or repository.
+- `GET /api/v1/chaos/runtime/status` returns `release_version`, `local_mcp` and `agentarts`. Service release 1.5.1 is independent of calculation engine 0.1.0, knowledge base B v1.1 and BRS-1.0.
+- Use `POST /api/v1/chaos/attack` or `POST /api/v1/chaos/retest` for synchronous requests. Background jobs use `POST /api/v1/chaos/jobs/attack` or `POST /api/v1/chaos/jobs/retest` and `GET /api/v1/chaos/jobs/{job_id}`. Bind the retest to its original snapshot. Reusing a retest idempotency key with changed patches returns 409.
+- The default `local_mcp` runs in the backend process. An explicit `agentarts_cloud` request requires server configuration. In this release the production workflow endpoint is unavailable. HTTP 200 can carry `status=failed`, `AGENTARTS_NOT_CONFIGURED` and `can_retest=false`. Check the business result before offering a retest. Never send platform credentials to the browser.
+- For `/v1/attacks`, inspect `refund_audit` and `evidence_status` (`verified`, `review`, `not_reproduced`). A refund difference alone cannot confirm accounting loss. For workflow results keep candidates, confirmed findings and the retest outcome separate. Preserve `EVIDENCE_CONFLICT` and `MAX_RETRY_EXCEEDED` for review.
+- Compare BRS only with matching `brs_version`, `brs_basis` and complete components. BRS-1.0 uses `normalized_deterministic` with weights 35%, 25%, 20%, 20% for exposure, exploitability, scope and confidence. The main scenario gives 48.55 before and 10 after. Missing evidence does not imply zero risk.
+
+See the [release review](review_v1.5.1.md) for tested integration boundaries.
 
 ## Promotion constraints in the chaos workflow
 

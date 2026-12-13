@@ -1,6 +1,6 @@
 # BreakPoint · AgentArts 促销审计
 
-[控制台 v1.0.0 的运行方式和实测记录](cloud/README.md) · [完整方案验收对照与阻断项](docs/reports/solution_audit.md)
+[控制台 v1.5.1 的运行方式和实测记录](cloud/README.md) · [完整方案验收对照与阻断项](docs/reports/solution_audit.md)
 
 ## 本地集成
 
@@ -19,6 +19,8 @@ python3 agentarts/workflow/offline_runner.py --retest-case examples/retest_case.
 
 `promo-demo-001` 依次执行满减、会员折扣、直播券，再退回凑单商品。按未扣回优惠的演示假设，用户实付 26800 分、退款 10000 分，商家亏损 1200 分，套利收益 3300 分。开启退款重算后退款为 8800 分，后两项均为零。正式样本保留 4/5，达到 0.80，版本从 v1 进入 v2。
 
+以下仅为离线兼容样例。线上主例按 BRS-1.0 计为 48.55 → 10，见[当前验收](../docs/review_v1.5.1.md)。
+
 [清的主案例](../examples/main_case.json)以套利收益作为单笔模拟输入。相同种子及订单规模下，最大模拟敞口从 8764800 分降至 0。BRS 为 71，来自[演示分项](benchmarks/demo_brs.json)，补丁后缺分项，保留 `N/A`。模拟结果不构成真实损失预测。更换输入时须复核[假设与回归边界](benchmarks/README.md)。
 
 ## 验证范围
@@ -27,9 +29,9 @@ python3 agentarts/workflow/offline_runner.py --retest-case examples/retest_case.
 | --- | --- |
 | 已本地真实 MCP 引擎验证 | `LOCAL_REAL_MCP` 调用 `src/breakpoint_mcp`。五角色由本地策略执行。正式复测只使用[核准基准](../examples/normal_user_baseline.json)，逐条核对预期 |
 | 已本地离线替身验证 | `LOCAL_TEST_HARNESS_ONLY` 标记受控注入，含断连、超时、异常返回、低 UX、补丁未启用。执行 `python3 agentarts/workflow/offline_runner.py --disconnected` 预期返回 `needs_review / MCP_NOT_CONNECTED` 并退出 1 |
-| 待华为云控制台实测 | 完整角色契约、四工具远程传输、原生分支与循环、鉴权、实例部署和 Trace 导出。另见[原预检及调用详情](precheck/README.md)与[三库独立命中](docs/kb_console_check.md) |
+| 待华为云控制台实测 | 同一工作流内的独立 MCP 传输、原生分支与循环、鉴权、实例部署和 Trace 导出。另见[原预检及调用详情](precheck/README.md)与[三库独立命中](docs/kb_console_check.md) |
 
-Parser 与 Red 覆盖审核过的促销语法。未支持的计价顺序、历史限次、实时预算占额等应保留候选。未知输入不得套用主例结论。当前页面直连本地计算 API，未接入云端工作流。运行 `node agentarts/scripts/check_frontend.mjs` 对照历史契约与现有 v1。已装后端测试依赖时，可运行 `PYTHONPATH=src python3 -B agentarts/scripts/check_v1.py`，用 FastAPI 实际响应回放现有前端函数。
+Parser 与 Red 覆盖审核过的促销语法。未支持的计价顺序、历史限次、实时预算占额等应保留候选。未知输入不得套用主例结论。指挥台默认使用后端内置引擎，显式云通道在未配置时阻断。运行 `node agentarts/scripts/check_frontend.mjs` 对照历史契约与现有 v1。已装后端测试依赖时，可运行 `PYTHONPATH=src python3 -B agentarts/scripts/check_v1.py`，用 FastAPI 实际响应回放现有前端函数。
 
 ## 交接入口
 
