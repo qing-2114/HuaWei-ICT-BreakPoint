@@ -187,12 +187,17 @@ def body(c):
 
 
 prepare = kb("B") + body("""
-terms=select(d,args)
+cards=select(d,args)
+terms={k:cards[k] for k in sorted(cards)}
 d['terms']=terms
-return {'state':pack(d),'task':pack(dict(parser=d.get('parser'),terms=terms)) if d['status']=='running' else 'SKIP'}
+task='SKIP'
+if d['status']=='running':
+    task=pack(dict(clauses=[dict(rule_id=x['rule_id'],text=x['text']) for x in d['parser']['parsed_rules']],terms=terms))
+return {'state':pack(d),'task':task}
 """)
 plans = policy + body("""
-if agree(d,args,'Parser','types',[x['type'] for x in d.get('parser',{}).get('parsed_rules',[])]):
+expected=[x['type'] for x in d.get('parser',{}).get('parsed_rules',[])]
+if agree(d,args,'Parser','types',expected):
     if d.get('extended'):
         try:
             ps=build_plans(d)
@@ -209,6 +214,17 @@ if agree(d,args,'Parser','types',[x['type'] for x in d.get('parser',{}).get('par
     d['candidates']=d['attack_plans']
     if d['status']=='running' and not d['attack_plans']:
         fail(d,'UNVERIFIED_RISK')
+elif d.get('review_role')=='Parser':
+    detail=dict(reason='invalid_vote',expected=expected)
+    try:
+        vote=get_vote(args['vote'])
+        labels=vote.get('types')
+        allowed=('refund','budget','limit','threshold_off','member_rate','coupon','other')
+        if set(vote)=={'types'} and isinstance(labels,list) and len(labels)<=64 and all(x in allowed for x in labels):
+            detail.update(reason='label_count' if len(labels)!=len(expected) else 'label_mismatch',actual=labels)
+    except Exception:
+        pass
+    d['parser_conflict']=detail
 return {'state':pack(d),'search':d['request']['raw_rule_text'][:360] if d['status']=='running' else '无可用计划'}
 """)
 reddata = kb("A") + body("""
@@ -437,7 +453,7 @@ report_helpers = (
     + p[p.index("def _promotional_total("):p.index("def simulate_promo_exploit(")]
     + reporting[reporting.index("BRS_VERSION ="):]
 )
-final = report_helpers + body("""
+final = read("src/breakpoint_api/release.py") + report_helpers + body("""
 if d['status']=='running':
     v=d['verification']
     zero_loss=True if d.get('extended') else d['simulation_after']['merchant_loss_cents']==0
@@ -451,6 +467,9 @@ if d['status']=='running':
             fail(d,'UX_REGRESSION_FAILED' if low else ('MAX_RETRY_EXCEEDED' if len(d['rounds'])==2 else 'RESIDUAL_RISK'))
 keys='scenario_id rule_version patch_version status error retest_status retry_count source engine parameter_basis role_checks review_role knowledge brs_score_before brs_score_after max_loss_before_cents max_loss_after_cents exposure_reduction_rate ux_preservation_score verification disclaimer parser candidates vulnerabilities blue_patches simulation_after rounds tool_trace'.split()
 out={k:d[k] for k in keys if k in d}
+out['release_version']=VERSION
+if 'parser_conflict' in d:
+    out['parser_conflict']=d['parser_conflict']
 if d.get('extended'):
     out['boundary_probes']=[dict(plan_id=x['plan_id'],result=x['result']) for x in d.get('simulations',[]) if x['request']['exploit_action']=='boundary']
 if 'request' in d:

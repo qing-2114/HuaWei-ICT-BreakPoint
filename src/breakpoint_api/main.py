@@ -15,6 +15,7 @@ from breakpoint_api.benchmark import run_benchmark
 from breakpoint_api.mcp_http import handle_mcp_request, verify_mcp_auth
 from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
 from breakpoint_api.presets import PRESETS
+from breakpoint_api.release import VERSION
 from breakpoint_api.reporting import refund_audit
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import estimate_financial_exposure
@@ -38,7 +39,7 @@ class RetestRequest(StrictModel):
     verification: dict
 
 
-app = FastAPI(title="BreakPoint API", version="1.0.0")
+app = FastAPI(title="BreakPoint API", version=VERSION)
 orchestrator = ChaosOrchestrator()
 
 _cors_raw = os.getenv(
@@ -152,6 +153,7 @@ def chaos_presets():
 @app.get("/api/v1/chaos/runtime/status")
 def chaos_runtime_status():
     return {
+        "release_version": VERSION,
         "local_mcp": {"ready": True, "engine": "breakpoint_mcp 0.1.0"},
         "agentarts": runtime_status(),
     }

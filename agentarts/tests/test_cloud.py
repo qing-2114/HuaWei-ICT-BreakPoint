@@ -19,7 +19,9 @@ def mock_vote(key, task):
         return {}
     data = json.loads(task)
     if key == "node_parser":
-        return {"types": [r["type"] for r in data["parser"]["parsed_rules"]]}
+        from agentarts.agents.parser.guard import _kind
+
+        return {"types": [_kind(r["text"]) for r in data["clauses"]]}
     if key == "node_red":
         return {
             "ready": [p["plan_id"] for p in data["plans"] if p["missing_evidence_code"] == "READY"]
@@ -126,6 +128,57 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(report["error"]["plan_id"], "refund")
         self.assertIn("normal_user_scenarios", report["error"]["message"])
         self.assertEqual(report["rounds"], [])
+
+    def test_parser_task_is_independent_and_stable(self):
+        import itertools
+
+        guard = self.nodes["node_guard"]
+        prepare = self.nodes["node_parse"]
+        catalog = prepare.__globals__["CATALOG"]
+        hits = [{"content": " ".join(value)} for value in catalog.values()]
+        reference = None
+        for cost in [5000, 5600, 5601, 6000, 6400]:
+            request = deepcopy(req)
+            request["business_params"]["cost_ratio_bps"] = cost
+            query = {"scenario_id": "stable", "rule_version": "v1", "request": request}
+            state = guard({"payload": json.dumps(query)})["state"]
+            for order in itertools.permutations(hits):
+                prepared = prepare({"state": state, "hits": order + (order[0],)})
+                reference = reference or prepared["task"]
+                self.assertEqual(prepared["task"], reference)
+        task = json.loads(reference)
+        self.assertEqual(list(task["terms"]), sorted(catalog))
+        self.assertEqual([r["rule_id"] for r in task["clauses"]], ["R1","R2","R3","R4"])
+        self.assertTrue(all(set(r) == {"text","rule_id"} for r in task["clauses"]))
+        self.assertEqual(mock_vote("node_parser", reference)["types"],
+                         ["threshold_off", "member_rate", "coupon", "refund"])
+
+    def test_parser_vote_diagnostics_do_not_accept_ambiguous_labels(self):
+        for vote, reason in [
+            ('{"types":["threshold_off","member_rate","limit","refund"]}', "label_mismatch"),
+            ('{"types":["refund"]}', "label_count"),
+            ('{"types":["unknown-value"]}', "invalid_vote"),
+            ('{"types":[],"types":[]}', "invalid_vote"),
+            ('{"types":null}', "invalid_vote"),
+        ]:
+            report = self.replay(req["raw_rule_text"], {"node_parser": vote})
+            self.assertEqual(report["review_role"], "Parser")
+            self.assertEqual(report["error"]["code"], "EVIDENCE_CONFLICT")
+            self.assertEqual(report["parser_conflict"]["reason"], reason)
+            self.assertNotIn("unknown-value", json.dumps(report))
+            self.assertFalse(report["rounds"])
+            self.assertFalse(report["tool_trace"])
+
+    def test_release_matches_http_and_workflow(self):
+        from breakpoint_api.main import app, chaos_runtime_status
+        from breakpoint_api.mcp_http import SERVER_INFO
+        from breakpoint_api.release import VERSION
+
+        self.assertEqual(chaos_runtime_status()["release_version"], VERSION)
+        self.assertEqual(SERVER_INFO["version"], VERSION)
+        self.assertEqual(app.version, VERSION)
+        for raw in [req["raw_rule_text"], "无规则"]:
+            self.assertEqual(self.replay(raw)["release_version"], VERSION)
 
     def test_typed_graph(self):
         self.assertEqual(

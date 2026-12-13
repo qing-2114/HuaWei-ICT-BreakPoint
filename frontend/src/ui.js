@@ -229,7 +229,8 @@ export function renderRuntimeBadge(mode, runtimeInfo) {
     }
     return
   }
-  node.textContent = `MCP 引擎就绪 · ${runtimeInfo.local_mcp?.engine || '0.1.0'}`
+  const release = runtimeInfo.release_version ? 'v' + runtimeInfo.release_version + ' · ' : ''
+  node.textContent = `${release}MCP 引擎就绪 · ${runtimeInfo.local_mcp?.engine || '0.1.0'}`
   node.className = 'badge good'
 }
 
