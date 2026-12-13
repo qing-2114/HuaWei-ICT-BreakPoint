@@ -219,6 +219,16 @@ def simulate_promo_exploit(payload: dict) -> dict:
     return _calculate(_validate(payload))
 
 
+def boundary_risk(order, result):
+    state = order["state"]
+    tolerance = state.get("max_rounding_delta_cents")
+    if tolerance is not None:
+        actual = result["final_paid_cents"] - result["reference_paid_cents"]
+        if actual != result["rounding_delta_cents"] or abs(actual) > tolerance:
+            return True
+    return result["rule_violation"] or result["exploit_gain_cents"] > 0
+
+
 def verify_rule_patch(payload: dict) -> dict:
     data = _object(
         payload,
@@ -251,9 +261,21 @@ def verify_rule_patch(payload: dict) -> dict:
         raise ValueError("ux_threshold must be a number from 0 to 1")
     preserved = 0
     for index, scenario in enumerate(scenarios):
-        scenario = _object(scenario, {"before", "after"}, set(), f"normal_user_scenarios[{index}]")
+        scenario = _object(
+            scenario, {"before", "after"}, {"expected"}, f"normal_user_scenarios[{index}]"
+        )
         original = simulate_promo_exploit(scenario["before"])
         patched = simulate_promo_exploit(scenario["after"])
+        if "expected" in scenario:
+            expected = _object(
+                scenario["expected"], {"final_paid_cents", "refund_cents"}, set(), "expected"
+            )
+            if original.get("rule_violation") or any(
+                original[k] != _integer(value, k) for k, value in expected.items()
+            ):
+                raise ValueError("normal baseline is not compliant")
+            if patched.get("rule_violation"):
+                continue
         if (
             original["final_paid_cents"] == patched["final_paid_cents"]
             and original["refund_cents"] == patched["refund_cents"]
@@ -266,12 +288,8 @@ def verify_rule_patch(payload: dict) -> dict:
     )
     patch_effective = before["merchant_loss_cents"] > 0 and after["merchant_loss_cents"] == 0
     if extended and data["attack_after"]["exploit_action"] == "boundary":
-        remaining = (
-            []
-            if after["exploit_gain_cents"] == 0 and not after.get("rule_violation")
-            else ["boundary"]
-        )
-        patch_effective = before["exploit_gain_cents"] > 0 and not remaining
+        remaining = ["boundary"] if boundary_risk(data["attack_after"], after) else []
+        patch_effective = boundary_risk(data["attack_before"], before) and not remaining
         threshold = max(0.8, threshold)
     elif extended:
         if after["exploit_gain_cents"] and not remaining:

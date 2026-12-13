@@ -87,6 +87,16 @@ def estimate_financial_exposure(payload: dict) -> dict:
     hourly_series = []
 
     for hour, order_count in enumerate(hourly_orders, 1):
+        if loss == 0 or cap == 0:
+            hourly_series.append(
+                {
+                    "hour": hour,
+                    "p50_loss_cents": 0,
+                    "p95_loss_cents": 0,
+                    "max_loss_cents": 0,
+                }
+            )
+            continue
         mean = order_count * success_rate
         deviation = math.sqrt(order_count * success_rate * (1 - success_rate))
         for run in range(runs):

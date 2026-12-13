@@ -103,30 +103,289 @@ export async function request(action, body, base, timeout = 30000) {
   return data
 }
 
-function validateChaosAttack(data) {
+function same(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k]))
+}
+
+function validCurve(points, peak) {
+  return Array.isArray(points) && points.length === 24 && points.at(-1) === peak &&
+    points.every((x, i) => natural(x) && x >= (points[i - 1] ?? 0))
+}
+
+function validateScore(data, phase) {
+  const score = data['brs_score_' + phase]
+  const parts = data['brs_components_' + phase]
+  const keys = Object.hasOwn(parts ?? {}, 'financial_exposure_score')
+    ? ['financial_exposure_score', 'exploitability_score', 'impact_scope_score', 'evidence_confidence_score']
+    : ['exposure', 'exploitability', 'impact', 'confidence']
+  check(parts && Object.keys(parts).length === keys.length && keys.every(k => Object.hasOwn(parts, k)), 'BRS 分项')
+  const values = keys.map(k => parts[k])
+  if (phase === 'before' && score === null && values.every(x => x === null)) return
+  const weights = [35, 25, 20, 20]
+  check([score, ...values].every(n => Number.isFinite(n) && n >= 0 && n <= 100) &&
+    score === Math.round(values.reduce((sum, v, i) => sum + v * weights[i], 0)) / 100, 'BRS 评分与分项')
+}
+
+function validateInput(data, body) {
+  check(body && typeof body.raw_rule_text === 'string' && body.business_params && natural(body.random_seed) &&
+    data.rule_version === 'v1' && data.execution_mode === (body.execution_mode ?? 'local_mcp') &&
+    (!body.scenario_id || data.scenario_id === body.scenario_id) &&
+    data.scenario_type === (body.scenario_type ?? 'ecommerce_promo') &&
+    data.raw_rule_text === body.raw_rule_text && data.random_seed === body.random_seed &&
+    same(data.business_params, body.business_params) && Object.hasOwn(data, 'synthetic_state') &&
+    same(data.synthetic_state, body.synthetic_state ?? null), '请求与攻击快照')
+  const trimPeriod = /[；;]/u.test(body.raw_rule_text)
+  const clauses = body.raw_rule_text.split(/[；;\r\n]|(?<=。)/u)
+    .map(s => trimPeriod ? s.replace(/^[\s。]+|[\s。]+$/gu, '') : s.trim()).filter(Boolean)
+  check(same(data.parsed_rules?.map(r => r.text), clauses) &&
+    data.parsed_rules.every((r, i) => r.rule_id === 'R' + (i + 1)), '规则原文与解析条款')
+}
+
+function validateOrder(order, planId, params) {
+  const main = Array.isArray(order?.items) && order.items.filter(item => item?.sku === 'main')
+  const probe = order?.exploit_action === 'boundary' && /^boundary_R\d+_(\d+)$/u.exec(planId)
+  const price = probe ? Number(probe[1]) : params?.average_order_value_cents
+  const ratio = params?.cost_ratio_bps
+  check(main?.length === 1 && main[0].quantity === 1 && natural(price) && price > 0 &&
+    main[0].unit_price === price && natural(ratio) && ratio <= 10000, '主商品价格与成本比例')
+  const cost = Number((BigInt(price) * BigInt(ratio) + 5000n) / 10000n)
+  check(main[0].cost === cost && (!Object.hasOwn(main[0], 'cost_cents') || main[0].cost_cents === cost), '主商品成本')
+  if (order.exploit_action === 'budget') check(order.state?.capacity === params.budget_cap_cents, '预算容量')
+}
+
+function validateExposure(params, input) {
+  const business = input.business_params
+  check(params && business && params.expected_orders === business.expected_orders &&
+    params.random_seed === input.random_seed, '模拟订单数与种子')
+  if (params.has_budget_cap === false) {
+    const limits = input.raw_rule_text?.split(/[；;。\r\n]/u).filter(s => /预算|熔断/u.test(s))
+    check(params.budget_cap_cents == null && limits?.length &&
+      limits.every(s => /^(?:本次|本)?(?:活动)?预算(?:为)?(?:无上限|不限)$/u.test(s.replace(/\s/gu, ''))), '无上限预算条款')
+  } else {
+    check(params.has_budget_cap === true && params.budget_cap_cents === business.budget_cap_cents, '模拟预算上限')
+  }
+}
+
+function validateChaosAttack(data, body) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
   check(Array.isArray(data.vulnerabilities) && Array.isArray(data.candidates), '漏洞与候选数组')
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
-  if (data.max_loss_before_cents != null) check(natural(data.max_loss_before_cents), '补丁前敞口')
+  if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return
+  check(!data.review_role, '攻击待复核角色')
+  check(data.status === 'completed' && data.error === null && data.can_retest === true &&
+    data.vulnerabilities.every(v => v.status === 'verified') &&
+    data.candidates.every(c => c.status === 'candidate'), '攻击状态与裁决')
+  validateInput(data, body)
+  validateScore(data, 'before')
+  if (data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
+    check(data.execution_mode === 'agentarts_cloud' &&
+      same(data.role_checks, { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }), '画布角色裁决')
+  }
+  check(data.evidence_verified === true && data.attack_snapshot_id && vulnIds.size && vulnIds.size === data.vulnerabilities.length, '计划及快照')
+  check(validCurve(data.hourly_loss_curve_before, data.max_loss_before_cents), '补丁前曲线')
+  validateExposure(data.simulation_params, body)
+  if (data.exposure_summary_before) validateExposure(data.exposure_summary_before.simulation_parameters, body)
+  for (const row of data.vulnerabilities) {
+    const plan = row.plan_snapshot
+    check(row.evidence_complete && plan?.plan_id === row.plan_id && plan.rule_id === row.rule_id &&
+      data.parsed_rules?.some(rule => rule.rule_id === row.rule_id) &&
+      strings(row.steps) && row.steps.length && same(row.steps, plan.steps), '计划归属')
+    check(row.proof?.tool === 'simulate_promo_exploit' && row.proof.input?.currency === 'CNY' &&
+      same(row.proof.input, plan.simulate_promo_exploit) && row.proof.output?.valid === true &&
+      same(row.proof.output, row.recalculated), '攻击证据与复算结果')
+    validateOrder(row.proof.input, row.plan_id, body.business_params)
+    if (row.evidence?.request !== undefined) check(same(row.evidence.request, row.proof.input), '原始工具请求')
+    if (plan.estimate_financial_exposure) validateExposure(plan.estimate_financial_exposure, body)
+    if (data.attack_plans) check(same(data.attack_plans.find(p => p.plan_id === row.plan_id), plan), '攻击计划与工具输入')
+  }
+  check(data.loss_source === 'exploit_gain_cents' && data.simulation_params?.loss_per_order_cents ===
+    Math.max(...data.vulnerabilities.map(v => v.proof.output.exploit_gain_cents)), '单笔敞口基数')
 }
 
-function validateChaosRetest(data, body) {
-  check(data.scenario_id === body.scenario_id, '复测场景匹配')
-  check(data.original_rule_version === body.original_rule_version, '原始规则版本')
-  check(data.rule_version && data.rule_version !== data.original_rule_version, '补丁规则版本演进')
+function validUx(v) {
+  const total = v?.normal_user_scenarios_total
+  const kept = v?.normal_user_scenarios_preserved
+  return natural(total) && total > 0 && natural(kept) && kept <= total && v.ux_threshold === 0.8 &&
+    v.ux_preservation_score === Math.round(kept * 10000 / total) / 10000
+}
+
+function checkAction(row) {
+  const { before, after, patch } = row
+  const { operation, parameters } = patch
+  check(patch.normalized_text === patch.after_text && patch.original_rule_version === 'v1', '补丁条款')
+  if (operation === 'unchanged' || operation === 'retain_refund') {
+    check(same(parameters, {}) && same(before, after) && !row.verification.retest_passed, '保留原政策')
+  } else if (before.exploit_action === 'partial_refund') {
+    check(['recalculate_refund', 'recheck_single_refund'].includes(operation) &&
+      same(parameters, { refund_policy: { recalculate_or_claw_back_benefit: true } }) &&
+      same(after, { ...before, ...parameters }), '退款动作')
+  } else {
+    const cumulative = operation === 'cumulative'
+    check((cumulative ? before.exploit_action === 'returns' : operation === before.exploit_action) &&
+      same(parameters, cumulative ? { enforced: true, cumulative: true } : { enforced: true }) &&
+      same(after, { ...before, state: { ...before.state, enforced: true }, ...(cumulative ? { cumulative: true } : {}) }), '执行动作')
+  }
+}
+
+function checkSubmission(group, patches) {
+  check(Array.isArray(patches) && patches.length && new Set(patches.map(p => p.plan_id)).size === patches.length, '提交计划')
+  for (const edit of patches) {
+    const actual = group.results.find(row => row.plan_id === edit.plan_id)?.patch
+    check(actual && actual.target_rule_id === edit.target_rule_id && actual.after_text === edit.after_text.trim() &&
+      (actual.operation === 'unchanged' || ['suggestion_id', 'suggestion_version', 'operation', 'parameters'].every(k =>
+        edit[k] === undefined || same(edit[k], actual[k]))), '提交条款与实测动作')
+  }
+}
+
+function validateChaosRetest(data, body, attack) {
+  check(!data.review_role && !attack?.review_role, '复测待复核角色')
+  if (data.status === 'failed' && data.error?.code === 'INVALID_INPUT') {
+    throw new Error(`复测输入无效（${data.error.plan_id}）${data.error.message}`)
+  }
+  validateScore(data, 'before')
+  validateScore(data, 'after')
+  check(data.scenario_id === body.scenario_id && data.attack_snapshot_id &&
+    data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
+  check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
+  check(data.random_seed === body.random_seed, '复测种子')
+  validateExposure(data.simulation_params_before, attack ?? data)
   check(['completed', 'needs_review', 'failed'].includes(data.status), '复测状态')
-  check(['passed', 'failed', 'needs_review'].includes(data.retest_status), '复测结论')
-  if (data.status === 'completed') {
-    check(data.retest_status === 'passed' && data.patch_effective === true, '复测通过条件')
-    check(data.ux_preservation_score >= (data.ux_threshold ?? 0.8), 'UX 阈值')
+  const passed = data.status === 'completed'
+  check(data.evidence_verified && data.retest_status === (passed ? 'passed' : 'failed'), '复测结论')
+  const v = data.verification
+  check(validUx(data) && validUx(v) && (!passed || data.ux_preservation_score >= 0.8), 'UX 阈值与样本')
+  check(['patch_effective', 'post_patch_loss_cents', 'normal_user_scenarios_total', 'normal_user_scenarios_preserved',
+    'ux_threshold', 'ux_preservation_score'].every(key => data[key] === v[key]), '核验明细')
+  check(v.retest_passed === passed && Array.isArray(data.remaining_vulnerabilities) &&
+    same(data.remaining_vulnerabilities.map(x => x.plan_id), v.remaining_attack_paths) &&
+    (!passed || (v.patch_effective && !v.remaining_attack_paths.length && !data.error)), '剩余风险')
+  check([1, 2].includes(data.round_count) && data.rounds?.length === data.round_count &&
+    data.rule_version === 'v' + (data.round_count + 1), '复测轮次')
+  const ids = (attack?.vulnerabilities ?? data.rounds[0].results).map(x => x.plan_id).sort()
+  check(ids.length && new Set(ids).size === ids.length, '计划集合')
+  const last = data.rounds.at(-1)
+  check(same(data.blue_patches, last.patches) && Array.isArray(data.next_patches) &&
+    Boolean(data.next_patches.length) === data.can_retry && (!passed || !data.can_retry), '实测补丁与后续建议')
+  checkSubmission(last, body.patches)
+  const submitted = new Set(body.patches.map(edit => edit.plan_id))
+  for (const patch of last.patches) {
+    if (!submitted.has(patch.plan_id)) {
+      const previous = data.rounds.at(-2)?.patches.find(p => p.plan_id === patch.plan_id)
+      check(same(previous, patch), '未提交计划被修改')
+    }
   }
-  if (data.max_loss_after_cents != null) check(natural(data.max_loss_after_cents), '补丁后敞口')
-  if (data.exposure_reduction_bps != null) {
-    const bps = data.exposure_reduction_bps
+  if (data.retest_mode !== 'cloud_verified_replay') check(data.round_count === body.target_round, '请求轮次')
+  for (const [index, group] of data.rounds.entries()) {
+    check(same(group.patches, group.results.map(row => row.patch)), '逐轮实测条款')
+    check(group.version === 'v' + (index + 2) && same(group.results.map(row => row.plan_id).sort(), ids), '逐轮计划集合')
+    const residual = []
+    for (const row of group.results) {
+      const { verification: proof, simulation: sim, before, after, patch } = row
+      validateOrder(before, row.plan_id, (attack ?? data).business_params)
+      if (attack) {
+        const finding = attack.vulnerabilities.find(f => f.plan_id === row.plan_id)
+        const rule = attack.parsed_rules.find(r => r.rule_id === row.rule_id)
+        check(row.rule_id === finding.rule_id && same(before, finding.proof.input) && patch.before_text === rule.text, '原始请求')
+      }
+      checkAction(row)
+      check(patch.plan_id === row.plan_id && patch.target_rule_id === row.rule_id &&
+        row.verify_proof?.tool === 'verify_rule_patch' && row.simulation_proof?.tool === 'simulate_promo_exploit' &&
+        same(row.verification_input, row.verify_proof.input) && row.verification_input?.ux_threshold === proof.ux_threshold &&
+        same(row.verify_proof.input.attack_before, before) && same(row.verify_proof.input.attack_after, after) &&
+        same(row.verify_proof.output, proof) && same(row.simulation_proof.input, after) &&
+        same(row.simulation_proof.output, sim) && validUx(proof) &&
+        row.verify_proof.input.normal_user_scenarios.length === proof.normal_user_scenarios_total &&
+        natural(sim.merchant_loss_cents) && sim.merchant_loss_cents === proof.post_patch_loss_cents, '逐计划工具证据')
+      const tolerance = after.state?.max_rounding_delta_cents
+      const rounding = tolerance != null && (sim.rounding_delta_cents !== sim.final_paid_cents - sim.reference_paid_cents ||
+        Math.abs(sim.rounding_delta_cents) > tolerance)
+      if (!proof.patch_effective || proof.remaining_attack_paths.length || sim.exploit_gain_cents !== 0 ||
+          sim.rule_violation || rounding || (after.exploit_action !== 'boundary' && sim.merchant_loss_cents)) residual.push(row.plan_id)
+      if (group === data.rounds.at(-1) && passed) check(proof.retest_passed && proof.ux_preservation_score >= 0.8, '计划结论')
+    }
+    const weakest = group.results.reduce((left, right) =>
+      left.verification.ux_preservation_score <= right.verification.ux_preservation_score ? left : right).verification
+    check(same(group.verification, { ...weakest, patch_effective: !residual.length,
+      retest_passed: !residual.length && group.results.every(row => row.verification.retest_passed),
+      remaining_attack_paths: residual, post_patch_loss_cents: Math.max(...group.results.map(x => x.simulation.merchant_loss_cents)) }) &&
+      same(group.remaining, residual), '逐轮残留与 UX')
+    if (group !== last) check(group.verification.ux_preservation_score >= 0.8, '低 UX 后禁止重试')
+
+  }
+  const worst = last.results.reduce((left, right) => {
+    const delta = right.simulation.exploit_gain_cents - left.simulation.exploit_gain_cents
+    return (delta || right.simulation.merchant_loss_cents - left.simulation.merchant_loss_cents) > 0 ? right : left
+  })
+  check(same(last.verification, v) && same(data.proof, worst.simulation_proof), '终态与明细')
+  for (const risk of data.remaining_vulnerabilities) {
+    const row = last.results.find(item => item.plan_id === risk.plan_id)
+    check(row && row.rule_id === risk.rule_id && same(risk.proof, row.simulation_proof), '残留证据')
+  }
+  const before = data.max_loss_before_cents
+  const after = data.max_loss_after_cents
+  check(validCurve(data.hourly_loss_curve_before, before) && validCurve(data.hourly_loss_curve_after, after), '累计敞口曲线')
+  if (attack) check(attack.evidence_verified && attack.can_retest && data.attack_snapshot_id === attack.attack_snapshot_id &&
+    ['scenario_id', 'scenario_type', 'execution_mode', 'raw_rule_text', 'synthetic_state', 'random_seed', 'business_params',
+      'brs_score_before', 'brs_components_before', 'hourly_loss_curve_before'].every(k => same(attack[k], data[k])) &&
+    same(attack.simulation_params, data.simulation_params_before), '攻击快照口径')
+  const loss = Math.max(...data.rounds.at(-1).results.map(x => x.simulation.exploit_gain_cents))
+  check(data.loss_source === 'exploit_gain_cents' && same(data.simulation_params,
+    { ...data.simulation_params_before, loss_per_order_cents: loss }), '模拟参数')
+  check(data.exposure_reduction_rate === (before ? (before - after) / before : null), '收敛率')
+  check(!passed || after === 0, '已通过但仍有套利敞口')
+  validateReductionBps(before, after, data.exposure_reduction_bps)
+}
+
+export function validateReductionBps(before, after, bps) {
+  if (before) {
     check(Number.isSafeInteger(bps) || (typeof bps === 'string' && /^-?\d+$/.test(bps)), '收敛基点精度')
+    const numerator = BigInt(Math.abs(before - after)) * 10000n
+    const rounded = (numerator + BigInt(before) / 2n) / BigInt(before)
+    check(BigInt(bps) === (before < after ? -rounded : rounded), '收敛基点')
+  } else check(bps == null, '零基线')
+}
+
+export function checkedReport(state) {
+  const { mode, attack, retest } = state
+  if (!attack || mode === 'mock' || mode === 'api') return state
+  try {
+    validateChaosAttack(attack, { ...state.input, execution_mode: mode === 'agentarts' ? 'agentarts_cloud' : 'local_mcp' })
+    if (attack.error?.code === 'EVIDENCE_CONFLICT') throw new Error('证据冲突，需人工复核')
+    if (retest) validateChaosRetest(retest, state.submission ?? retestRequest(attack), attack)
+    return state
+  } catch (error) {
+    return { ...state, error: attack.error?.code === 'EVIDENCE_CONFLICT' ? state.error : error.message,
+      attack: { ...attack, status: 'needs_review', can_retest: false, evidence_verified: false,
+        message: '证据冲突，需人工复核', hourly_loss_curve_before: null, blue_patches: [], stage_statuses: [],
+        max_loss_before_cents: null, exposure_summary_before: null, brs_score_before: null, brs_components_before: null,
+        error: { ...attack.error, code: 'EVIDENCE_CONFLICT' },
+        vulnerabilities: (attack.vulnerabilities ?? []).map(v => ({ ...v, status: 'conflict', evidence_complete: false,
+          title: v.proof?.input ? '复算冲突' : '缺少复算输入' })) },
+      retest: retest ? { status: 'needs_review', retest_status: 'failed', retest_mode: retest.retest_mode,
+        retest_summary: '证据缺失或与复算冲突，需人工复核。', remaining_vulnerabilities: null } : null }
   }
+}
+
+const retryKeys = new WeakMap()
+
+export function retestRequest(attack, previous) {
+  const patches = previous?.next_patches?.length ? previous.next_patches : attack.blue_patches
+  const body = {
+    scenario_id: attack.scenario_id, attack_snapshot_id: attack.attack_snapshot_id,
+    original_rule_version: attack.rule_version, random_seed: attack.random_seed, target_round: (previous?.round_count ?? 0) + 1,
+    patches: patches.map(({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version, operation, parameters }) =>
+      ({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version, operation, parameters }))
+  }
+  const signature = JSON.stringify(body)
+  if (retryKeys.get(attack)?.signature !== signature) {
+    const key = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    retryKeys.set(attack, { signature, key })
+  }
+  return { ...body, idempotency_key: retryKeys.get(attack).key }
 }
 
 export async function chaosPresets(base = '', timeout = 10000) {
@@ -152,7 +411,7 @@ export async function chaosRequest(action, body, base = '', timeout = 60000, sco
     headers: { 'Content-Type': 'application/json', 'X-Caller-Scope': scope },
     body: JSON.stringify(body)
   }, timeout)
-  if (action === 'attack') validateChaosAttack(data)
+  if (action === 'attack') validateChaosAttack(data, body)
   else validateChaosRetest(data, body)
   return data
 }
@@ -173,7 +432,7 @@ export async function chaosJob(action, body, base = '', { timeout = 120000, inte
     }, 15000)
     if (onProgress) onProgress(job)
     if (job.job_status === 'completed') {
-      if (action === 'attack') validateChaosAttack(job.result)
+      if (action === 'attack') validateChaosAttack(job.result, body)
       else validateChaosRetest(job.result, body)
       return job.result
     }

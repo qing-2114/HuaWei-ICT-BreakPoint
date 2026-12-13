@@ -1,6 +1,7 @@
 import re
 
-from agentarts.agents.parser.guard import parse_fixture
+from agentarts.agents.parser.guard import parse_fixture, refund_patch_allowed
+from agentarts.agents.policy import render_patch
 from agentarts.contracts.validation import validate
 from agentarts.knowledge.search import retrieve
 from agentarts.scripts.safety_scan import sensitive
@@ -10,16 +11,19 @@ if promo.__name__.startswith("src."):
     from src.breakpoint_mcp.scenarios import (
         MISSING_EVIDENCE,
         missing_state,
+        return_batches,
         validate_state,
     )
 else:
     from breakpoint_mcp.scenarios import (
         MISSING_EVIDENCE,
         missing_state,
+        return_batches,
         validate_state,
     )
 
 simulate_promo_exploit = promo.simulate_promo_exploit
+MAX_AMOUNT = promo.MAX_AMOUNT
 verify_rule_patch = promo.verify_rule_patch
 estimate_financial_exposure = risk.estimate_financial_exposure
 calculate_risk_metrics = risk.calculate_risk_metrics
@@ -107,8 +111,8 @@ def build_plans(d):
     state = d.get("synthetic_state", {})
     if not isinstance(state, dict) or set(state) - set(ACTIONS) or len(rules) > 20:
         raise ValueError("state")
-    for name, values in state.items():
-        validate_state(name, values, partial=True)
+    if any(not isinstance(values, dict) for values in state.values()):
+        raise ValueError("state must contain objects")
     params = d["request"]["business_params"]
     price = params["average_order_value_cents"]
     ratio = params["cost_ratio_bps"]
@@ -129,7 +133,7 @@ def build_plans(d):
         threshold = re.fullmatch(
             r"(?:全场)?满(\d{1,7})元?减(\d{1,7})元?(?:，核验舍入边界、零元与负收益)?", text
         )
-        rate = re.fullmatch(r"会员([1-9])\.?([0-9]?)折", text)
+        rate = re.fullmatch(r"会员([1-9])(?:\.([0-9]{1,2})|([0-9]?))折", text)
         coupon = re.fullmatch(r"(?:可叠加|使用|领取)?(?:直播券|优惠券)(?:(\d{1,6})元)?", text)
         if threshold:
             offers.append(
@@ -145,7 +149,7 @@ def build_plans(d):
                 {
                     "type": "member_rate",
                     "rule_id": rid,
-                    "rate_bps": int(rate[1] + (rate[2] or "0")) * 100,
+                    "rate_bps": int((rate[1] + (rate[2] or rate[3])).ljust(4, "0")),
                 }
             )
         elif coupon and (coupon[1] or "直播券" in text):
@@ -168,6 +172,27 @@ def build_plans(d):
     def add(name, rule, values, items, gap="", suffix="", rule_list=None):
         rid = rule["rule_id"]
         op = ACTIONS[name]
+        pid = name + "_" + rid + suffix
+        try:
+            validate_state(name, values, partial=True)
+            for offer in offers:
+                for field in ("threshold", "discount", "amount", "rate_bps"):
+                    if field in offer and offer[field] <= 0:
+                        raise ValueError(f"{offer['rule_id']}.{field} must be positive")
+            if (
+                name in ("order", "exclusive")
+                and "order" in values
+                and sorted(values["order"]) != sorted(ids)
+            ):
+                raise ValueError("order must be a permutation of the promotion rules")
+            if name == "returns" and not missing_state(name, values):
+                item = next((x for x in items if x["sku"] == values["sku"]), None)
+                if not item:
+                    raise ValueError("sku must match a purchased item")
+                return_batches(item, values)
+        except ValueError as exc:
+            d["error"] = {"code": "INVALID_INPUT", "plan_id": pid, "message": str(exc)}
+            raise
         missing = missing_state(name, values)
         code = gap or (MISSING_EVIDENCE[name] if missing else "READY")
         if code == "READY":
@@ -231,7 +256,7 @@ def build_plans(d):
                         values.setdefault("order", ids)
             if name in ("user", "claim"):
                 limit = re.search(r"限[购用领]([0-9]+|一)(次|件|张)", text)
-                if limit and values.get("limit") != int(limit[1].replace("一", "1")):
+                if limit and values.get("limit") != (1 if limit[1] == "一" else int(limit[1])):
                     gap = "LIMIT_MISMATCH" if "limit" in values else ""
             if (
                 name == "budget"
@@ -277,10 +302,18 @@ def simulate_plans(d):
         request = p["simulate_promo_exploit"]
         if request is None:
             continue
-        result = simulate_promo_exploit(request)
+        try:
+            result = simulate_promo_exploit(request)
+        except ValueError as exc:
+            d["error"] = {"code": "INVALID_INPUT", "plan_id": p["plan_id"], "message": str(exc)}
+            raise
         d["tool_trace"].append("simulate_promo_exploit")
         d["simulations"].append({"plan_id": p["plan_id"], "result": result})
-        if result["valid"] and result["exploit_gain_cents"] > 0 and result["calculation_trace"]:
+        if (
+            result["valid"]
+            and (result["exploit_gain_cents"] > 0 or result["rule_violation"])
+            and result["calculation_trace"]
+        ):
             d["proofs"].append({"plan": p, "result": result})
     if d["proofs"]:
         d["proof"] = max(d["proofs"], key=lambda x: x["result"]["exploit_gain_cents"])
@@ -328,7 +361,15 @@ def judge_plans(d):
 def make_patch(d, plan, retry):
     name = plan["strategy"]
     rid = plan["rule_id"]
-    text = next(r["text"] for r in d["parser"]["parsed_rules"] if r["rule_id"] == rid)
+    rules = d["parser"]["parsed_rules"]
+    text = next(r["text"] for r in rules if r["rule_id"] == rid)
+    if name == "returns" and not refund_patch_allowed(rules, rid, single=False):
+        return dict(
+            plan_id=plan["plan_id"],
+            target_rule_id=rid,
+            operation="retain_refund",
+            **render_patch(text, "retain_refund"),
+        )
     mechanism = ACTIONS[name][3]
     if retry:
         mechanism += "，以累计应退减去历史实退，并核对已扣回金额"
@@ -343,13 +384,94 @@ def make_patch(d, plan, retry):
     }
 
 
+def action_parameters(operation):
+    if operation == "retain_refund":
+        parameters = {}
+    elif operation in ("recalculate_refund", "recheck_single_refund"):
+        parameters = {"refund_policy": {"recalculate_or_claw_back_benefit": True}}
+    else:
+        parameters = {"enforced": True}
+        if operation == "cumulative":
+            parameters["cumulative"] = True
+    return parameters
+
+
+def bind_action(patch, original_version, version):
+    operation = patch["operation"]
+    return dict(
+        patch,
+        original_rule_version=original_version,
+        suggestion_id=":".join([original_version, version, patch["plan_id"], operation]),
+        suggestion_version=version,
+        parameters=action_parameters(operation),
+        normalized_text=patch["after_text"].strip(),
+    )
+
+
+def apply_action(before, patch):
+    params = patch["parameters"]
+    if not params:
+        return before
+    if "refund_policy" in params:
+        return dict(before, refund_policy=params["refund_policy"])
+    after = dict(before, state=dict(before["state"], enforced=params["enforced"]))
+    if params.get("cumulative"):
+        after["cumulative"] = True
+    return after
+
+
+BOUNDARY_BASELINE = (
+    (30104, 15000, 8800, 23313, 0),
+    (30306, 18000, 8750, 23203, 0),
+    (29999, 18000, None, 29999, 0),
+    (30000, 20000, None, 25000, 0),
+    (30001, 25001, None, 25001, 0),
+)
+
+
+def boundary_pairs(enforced):
+    pairs = []
+    for price, cost, rate, paid, refund in BOUNDARY_BASELINE:
+        if rate:
+            rules = [
+                {"rule_id": rid, "type": "member_rate", "rate_bps": rate} for rid in ("R1", "R2")
+            ]
+            state = {"max_rounding_delta_cents": 0}
+        else:
+            rules = [
+                {"rule_id": "R1", "type": "threshold_off", "threshold": 30000, "discount": 5000}
+            ]
+            state = {"min_paid_cents": 100, "allow_negative_profit": False}
+        base = {
+            "currency": "CNY",
+            "items": [{"sku": "main", "unit_price": price, "quantity": 1, "cost": cost}],
+            "promotion_rules": rules,
+            "exploit_action": "boundary",
+            "state": dict(state, enforced=False),
+        }
+        changed = dict(base, state=dict(base["state"], enforced=enforced))
+        pairs.append(
+            {
+                "before": base,
+                "after": changed,
+                "expected": {"final_paid_cents": paid, "refund_cents": refund},
+            }
+        )
+    return pairs
+
+
 def normal_pairs(before, after):
     action = before["exploit_action"]
+    if action == "boundary":
+        return boundary_pairs(after["state"]["enforced"])
     cases = []
+    total = sum(x["unit_price"] * x["quantity"] for x in before["items"])
+    headroom = (MAX_AMOUNT - total) // before["items"][0]["quantity"]
     for i in range(5):
         state = dict(before["state"])
         items = [dict(x) for x in before["items"]]
-        items[0]["unit_price"] += i
+        items[0]["unit_price"] += i - max(0, 4 - headroom)
+        items[0]["cost"] = min(items[0]["cost"], items[0]["unit_price"])
         if action in ("claim", "user"):
             state.update(used=0)
         elif action in ("stock", "budget"):
@@ -368,15 +490,20 @@ def normal_pairs(before, after):
             state.pop("ratios_bps", None)
             state.update(quantities=[1])
             rules = [r for r in rules if r["type"] == "threshold_off"]
-        if action == "boundary":
-            items[0]["unit_price"] = max(items[0]["unit_price"], 30000) + i * 100
-            items[0]["cost"] = (items[0]["unit_price"] * 5000) // 10000
         base = dict(before, items=items, state=state, promotion_rules=rules)
-        changed = dict(base, state=dict(state, enforced=True))
+        changed = dict(base, state=dict(state, enforced=after["state"]["enforced"]))
         if after.get("cumulative"):
             changed["cumulative"] = True
         cases.append({"before": base, "after": changed})
     return cases
+
+
+def verification_error(pid, exc):
+    return {
+        "code": "INVALID_INPUT",
+        "plan_id": pid,
+        "message": f"verify_rule_patch.normal_user_scenarios / attack_after: {exc}",
+    }
 
 
 def verify_plans(d):
@@ -386,30 +513,35 @@ def verify_plans(d):
         p = proof["plan"]
         pid = p["plan_id"]
         before = p["simulate_promo_exploit"]
-        after = dict(before, state=dict(before["state"], enforced=True))
-        if p["strategy"] == "returns" and before["state"]["enforced"]:
-            after["cumulative"] = True
-        results[pid] = {"plan": p, "after": after}
+        results[pid] = {"plan": p, "after": before}
     for index in range(2):
         patches = []
         for pid, row in results.items():
             plan, after = row["plan"], row["after"]
             before = plan["simulate_promo_exploit"]
-            if index:
-                if pid not in remaining or plan["strategy"] != "returns" or after.get("cumulative"):
-                    continue
-                after = row["after"] = dict(after, cumulative=True)
-            patch = make_patch(d, plan, after.get("cumulative", False))
+            if index and (
+                pid not in remaining or plan["strategy"] != "returns" or after.get("cumulative")
+            ):
+                continue
+            retry = plan["strategy"] == "returns" and (index > 0 or before["state"]["enforced"])
+            patch = make_patch(d, plan, retry)
+            after = row["after"] = apply_action(
+                before, {"parameters": action_parameters(patch["operation"])}
+            )
             patches.append(patch)
             row["patch"] = patch
-            args = {
-                "attack_before": before,
-                "attack_after": after,
-                "normal_user_scenarios": normal_pairs(before, after),
-                "ux_threshold": 0.8,
-            }
-            row["verification"] = verify_rule_patch(args)
-            row["simulation"] = simulate_promo_exploit(after)
+            try:
+                args = {
+                    "attack_before": before,
+                    "attack_after": after,
+                    "normal_user_scenarios": normal_pairs(before, after),
+                    "ux_threshold": 0.8,
+                }
+                row["verification"] = verify_rule_patch(args)
+                row["simulation"] = simulate_promo_exploit(after)
+            except ValueError as exc:
+                d["error"] = verification_error(pid, exc)
+                return
             d["tool_trace"].extend(["verify_rule_patch", "simulate_promo_exploit"])
         if not patches:
             break
@@ -502,20 +634,26 @@ def audit(payload):
         d["attack_plans"] = build_plans(d)
         d["knowledge"] = {k: [c["id"] for c in retrieve(k, raw)] for k in "BAC"}
         simulate_plans(d)
-        judge_plans(d)
-        if d["proofs"]:
-            estimate(d, "before", d["proof"]["result"]["exploit_gain_cents"])
-            verify_plans(d)
-            estimate(d, "after", d["simulation_after"]["exploit_gain_cents"])
-            metrics = calculate_risk_metrics(
-                {
-                    "loss_before_cents": d["max_loss_before_cents"],
-                    "loss_after_cents": d["max_loss_after_cents"],
-                }
-            )
-            d["exposure_reduction_rate"] = metrics["exposure_reduction_rate"]
-            d["tool_trace"].append("calculate_risk_metrics")
-        finish_plans(d)
-        return d
     except (ValueError, TypeError, KeyError, OverflowError):
-        return {"status": "failed", "error": {"code": "INVALID_INPUT"}, "retest_status": "not_run"}
+        return {
+            "status": "failed",
+            "error": d.get("error") or {"code": "INVALID_INPUT"},
+            "retest_status": "not_run",
+        }
+    judge_plans(d)
+    if d["proofs"]:
+        estimate(d, "before", d["proof"]["result"]["exploit_gain_cents"])
+        verify_plans(d)
+        if d["error"]:
+            return {"status": "failed", "error": d["error"], "retest_status": "not_run"}
+        estimate(d, "after", d["simulation_after"]["exploit_gain_cents"])
+        metrics = calculate_risk_metrics(
+            {
+                "loss_before_cents": d["max_loss_before_cents"],
+                "loss_after_cents": d["max_loss_after_cents"],
+            }
+        )
+        d["exposure_reduction_rate"] = metrics["exposure_reduction_rate"]
+        d["tool_trace"].append("calculate_risk_metrics")
+    finish_plans(d)
+    return d

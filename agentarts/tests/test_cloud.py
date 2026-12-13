@@ -1,7 +1,11 @@
+import ast
 import json
+import subprocess
 import unittest
 from collections import Counter
 from copy import deepcopy
+from pathlib import Path
+from unittest import mock
 
 from agentarts.cloud.code_nodes import bench, req
 from agentarts.cloud.snapshot import MANIFEST, checked_sources, project
@@ -43,7 +47,7 @@ class SnapshotTests(unittest.TestCase):
             exec(compile(source, key, "exec"), namespace)
             cls.nodes[key] = namespace["main"]
 
-    def replay(self, query, override=None):
+    def replay(self, query, override=None, edit_patch=None):
         values = {}
         for n in CHAIN:
             key, kind = n["id"], n["type"]
@@ -51,6 +55,10 @@ class SnapshotTests(unittest.TestCase):
             if kind == "Start":
                 result = {"query": query}
             elif kind == "Code":
+                if key == "node_verify" and edit_patch is not None:
+                    state = json.loads(inputs["state"])
+                    edit_patch(state)
+                    inputs["state"] = json.dumps(state)
                 result = self.nodes[key](inputs)
             elif kind == "KnowledgeRepo":
                 result = {"output_list": []}
@@ -64,6 +72,60 @@ class SnapshotTests(unittest.TestCase):
             values[key] = result
         self.fail("Missing End")
         return {}
+
+    def test_python39_sandbox_sources(self):
+        attributes = (
+            "Random add append casefold category ceil copy dumps end endswith extend finditer "
+            "fromkeys fullmatch gauss get index intersection isalnum isfinite isspace items join "
+            "keys ljust loads normalize pop rstrip search setdefault sort split sqrt start "
+            "startswith strip sub translate update upper values"
+        )
+        allowed = set(attributes.split())
+        python = Path("/usr/bin/python3")
+        load39 = python.is_file() and subprocess.check_output([python, "-V"], text=True).startswith(
+            "Python 3.9."
+        )
+        sources = checked_sources(CHAIN)
+        self.assertEqual(len(sources), 13)
+        for key, source in sources.items():
+            with self.subTest(node=key):
+                tree = ast.parse(source, filename=key, feature_version=(3, 9))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Attribute):
+                        self.assertIn(node.attr, allowed, f"{key}:{node.lineno}")
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        annotation = node.returns
+                    elif isinstance(node, (ast.arg, ast.AnnAssign)):
+                        annotation = node.annotation
+                    else:
+                        continue
+                    if annotation:
+                        self.assertFalse(
+                            any(isinstance(x, ast.BitOr) for x in ast.walk(annotation)),
+                            ast.unparse(annotation),
+                        )
+                if load39:
+                    subprocess.run(
+                        [
+                            python,
+                            "-B",
+                            "-c",
+                            "import sys; exec(sys.stdin.read()); assert callable(main)",
+                        ],
+                        input=source,
+                        encoding="utf-8",
+                        check=True,
+                    )
+
+    def test_verify_invalid_sample_reports_plan(self):
+        namespace = self.nodes["node_verify"].__globals__
+        invalid = mock.Mock(side_effect=ValueError("items[0].unit_price"))
+        with mock.patch.dict(namespace, verify_rule_patch=invalid):
+            report = self.replay(req["raw_rule_text"])
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["error"]["plan_id"], "refund")
+        self.assertIn("normal_user_scenarios", report["error"]["message"])
+        self.assertEqual(report["rounds"], [])
 
     def test_typed_graph(self):
         self.assertEqual(
@@ -343,3 +405,182 @@ class SnapshotTests(unittest.TestCase):
                         simulate_promo_exploit(v["evidence"]["request"]),
                         v["evidence"]["result"],
                     )
+
+    def targeted(self, raw, state=None, total=30000):
+        request = deepcopy(req)
+        request["raw_rule_text"] = raw
+        request["business_params"]["average_order_value_cents"] = total
+        payload = {"scenario_id": "promo-matrix", "rule_version": "v1", "request": request}
+        if state is not None:
+            payload["synthetic_state"] = state
+        return self.replay(json.dumps(payload))
+
+    def test_batch_inputs_and_errors(self):
+        for key, batches in (
+            ("quantities", [2, 2]),
+            ("ratios_bps", [5000, 5000]),
+            ("ratios_bps", [3333]),
+            ("ratios_bps", [6000, 5000]),
+            ("quantities", [3, 2]),
+        ):
+            with self.subTest(batches=batches):
+                result = self.targeted(
+                    "满300减50；会员88折；直播券40元；支持多次退货。",
+                    {"returns": {"sku": "filler", key: batches, "enforced": False}},
+                    25000,
+                )
+                if batches in ([2, 2], [5000, 5000]):
+                    first, last = result["rounds"]
+                    self.assertEqual(first["remaining"], ["returns_R4"])
+                    self.assertEqual(
+                        [x["quantity"] for x in first["results"][0]["simulation"]["ledger"]], [2, 2]
+                    )
+                    self.assertTrue(last["results"][0]["after"]["cumulative"])
+                    self.assertEqual(last["remaining"], [])
+                    self.assertEqual(result["retest_status"], "passed")
+                else:
+                    self.assertEqual(result["status"], "failed")
+                    self.assertEqual(result["error"]["code"], "INVALID_INPUT")
+                    self.assertEqual(result["error"]["plan_id"], "returns_R4")
+                    self.assertIn(key, result["error"]["message"])
+                    self.assertFalse(
+                        result["rounds"] or result["blue_patches"] or result["tool_trace"]
+                    )
+
+    def test_missing_user_and_repeated_claim(self):
+        missing = self.targeted("满300减50；每位用户限用一次。")
+        self.assertFalse(missing["vulnerabilities"])
+        self.assertEqual(missing["status"], "needs_review")
+        self.assertEqual(missing["candidates"][0]["missing_evidence_code"], "USER_HISTORY")
+        claim = self.targeted(
+            "满300减50；每位用户限领一张。",
+            {"claim": {"used": 1, "limit": 1, "window_days": 7, "enforced": False}},
+        )
+        self.assertEqual(claim["vulnerabilities"][0]["plan_id"], "claim_R2")
+        self.assertEqual(claim["retest_status"], "passed")
+
+    def test_threshold_unspecified_floor_and_profit(self):
+        for constraint, reason in (
+            ({}, "UNSPECIFIED_BOUNDARY"),
+            ({"min_paid_cents": 100}, "MIN_PAID_VIOLATED"),
+            ({"allow_negative_profit": False}, "NEGATIVE_PROFIT_VIOLATED"),
+        ):
+            report = self.targeted(
+                "满300减50；优惠券40元；零实付边界。",
+                {"boundary": dict(constraint, enforced=False)},
+            )
+            probes = {x["plan_id"]: x["result"] for x in report["boundary_probes"]}
+            self.assertEqual(
+                [probes[f"boundary_R3_{n}"]["final_paid_cents"] for n in (29999, 30000, 30001)],
+                [25999, 21000, 21001],
+            )
+            probe = probes["boundary_R3_4000"]
+            self.assertEqual(probe["violation_reason"], reason)
+            self.assertEqual(probe["rule_violation"], bool(constraint))
+            if constraint:
+                fixed = next(
+                    x["simulation"]
+                    for x in report["rounds"][0]["results"]
+                    if x["plan_id"] == "boundary_R3_4000"
+                )
+                self.assertEqual(fixed["final_paid_cents"], constraint.get("min_paid_cents", 2400))
+                self.assertFalse(fixed["rule_violation"])
+                self.assertEqual(report["retest_status"], "passed")
+            else:
+                self.assertFalse(report["vulnerabilities"])
+                self.assertEqual(report["status"], "needs_review")
+
+    def test_signed_rounding_and_tolerance(self):
+        for rate, total, probe, delta, price in (
+            ("88", 30002, 30003, 1, 23234),
+            ("8.75", 33333, 33333, -1, 25521),
+        ):
+            for tolerance in (0, 1):
+                report = self.targeted(
+                    f"会员{rate}折；会员{rate}折；舍入边界。",
+                    {"boundary": {"max_rounding_delta_cents": tolerance, "enforced": False}},
+                    total,
+                )
+                pid = f"boundary_R3_{probe}"
+                raw = next(x["result"] for x in report["boundary_probes"] if x["plan_id"] == pid)
+                self.assertEqual(raw["rounding_delta_cents"], delta)
+                self.assertEqual(raw["rounding_exceeded"], not tolerance)
+                if tolerance:
+                    self.assertFalse(report["vulnerabilities"])
+                    continue
+                self.assertEqual(raw["exploit_gain_cents"], max(0, -delta))
+                fixed = next(
+                    x["simulation"] for x in report["rounds"][-1]["results"] if x["plan_id"] == pid
+                )
+                self.assertEqual(fixed["rounding_delta_cents"], 0)
+                self.assertEqual(fixed["final_paid_cents"], price)
+                if delta > 0:
+                    self.assertIsNone(report["exposure_reduction_rate"])
+                self.assertEqual(report["retest_status"], "passed")
+                self.assertEqual(report["ux_preservation_score"], 1)
+                self.assertEqual(report["verification"]["normal_user_scenarios_preserved"], 5)
+
+    def test_verify_declines_changed_text_even_with_valid_action(self):
+        for text in (
+            "支持部分退货，退款无需重算优惠。",
+            "支持部分退货，是否需要重算优惠由运营另行决定。",
+            "支持部分退货（仅记录日志）",
+        ):
+
+            def edit(state, text=text):
+                for patch in (state["blue_patches"][0], state["plan_states"]["refund"]["patch"]):
+                    patch.update(after_text=text, normalized_text=text)
+
+            report = self.replay(req["raw_rule_text"], edit_patch=edit)
+            self.assertEqual(report["status"], "needs_review")
+            self.assertEqual(report["error"]["code"], "EVIDENCE_CONFLICT")
+            self.assertFalse(report["rounds"])
+            self.assertNotIn("merchant_loss_after_cents", report)
+
+    def test_invalid_order_and_discount_stop_before_simulation(self):
+        from agentarts.workflow.coverage import audit
+
+        for raw, state, pid, field in (
+            (
+                "满300减50；会员88折；先满减后会员顺序对照。",
+                {"order": {"order": ["R1", "R1"], "enforced": False}},
+                "order_R3",
+                "order",
+            ),
+            (
+                "满300减0；会员88折；直播券40元；支持多次退货。",
+                {"returns": {"sku": "filler", "quantities": [2, 2], "enforced": False}},
+                "returns_R4",
+                "discount",
+            ),
+        ):
+            payload = {
+                "scenario_id": "bad-input",
+                "rule_version": "v1",
+                "request": dict(req, raw_rule_text=raw),
+                "synthetic_state": state,
+            }
+            for report in (audit(payload), self.replay(json.dumps(payload))):
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["error"]["code"], "INVALID_INPUT")
+                self.assertEqual(report["error"]["plan_id"], pid)
+                self.assertIn(field, report["error"]["message"])
+                self.assertFalse(report.get("tool_trace"))
+                self.assertFalse(report.get("rounds"))
+
+    def test_sim_rejects_invalid_tool_input(self):
+        plan = {
+            "plan_id": "order_R3",
+            "missing_evidence_code": "READY",
+            "simulate_promo_exploit": {"state": {}},
+        }
+        state = {"status": "running", "role_checks": {}, "tool_trace": [], "candidates": [plan]}
+        reply = self.nodes["node_sim"](
+            {"state": json.dumps(state), "vote": json.dumps({"ready": ["order_R3"]})}
+        )
+        failed = json.loads(reply["state"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["error"]["code"], "INVALID_INPUT")
+        self.assertEqual(failed["error"]["plan_id"], "order_R3")
+        self.assertIn("missing", failed["error"]["message"])
+        self.assertFalse(failed["tool_trace"] or failed["proofs"])

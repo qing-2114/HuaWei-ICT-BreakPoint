@@ -114,7 +114,7 @@ def patched_order(plan, patches):
         len(patches) == 1
         and patches[0]["plan_id"] == plan["plan_id"]
         and patches[0]["target_rule_id"] == plan["rule_id"]
-        and patches[0]["operation"] in ("recalculate_refund", "reconcile_cumulative_refund"),
+        and patches[0]["operation"] in ("recalculate_refund", "recheck_single_refund"),
         "补丁目标错误",
     )
     order = deepcopy(plan[SIM])
@@ -330,7 +330,10 @@ def _check_rounds(r, normal):
             )
         plan = r["attack_plans"][0]
         active = snap["patch_applied"]
-        _require(active or r["source"] == HARNESS, "正式复测不可跳过补丁")
+        _require(
+            active or r["source"] == HARNESS or previous[0]["operation"] == "retain_refund",
+            "正式复测不可跳过补丁",
+        )
         after = patched_order(plan, previous) if active else plan[SIM]
         args = verify_request(plan[SIM], after, normal)
         vx, sim, exp, metrics, verdict = (

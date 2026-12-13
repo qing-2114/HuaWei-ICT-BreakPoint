@@ -1,4 +1,5 @@
 import preset from '../../examples/main_case.json' with { type: 'json' }
+import { checkedReport } from './api.js'
 import { apiSections } from './report.js'
 
 const el = id => document.getElementById(id)
@@ -119,30 +120,32 @@ function finding(v) {
   const incomplete = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input)
     ? badge(v.evidence_gaps?.[0] || '缺少复算输入', 'high')
     : ''
-  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${planBadge} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap} ${incomplete}
+  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${planBadge} ${v.status === 'conflict' ? badge('证据冲突', 'high') : v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap} ${incomplete}
     <h4>${escape(v.title)}</h4><p>前置条件：${escape(v.precondition)}</p>
     <ol>${v.steps?.map(s => `<li>${escape(s)}</li>`).join('') || ''}</ol>${proof}</article>`
 }
 
 function feed(a, r, verdict) {
   if (!a) return ''
-  const activePatches = r?.blue_patches?.length ? r.blue_patches : a.blue_patches
-  const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
-  const roundLabel = r?.retry_count != null ? ` · 轮次 ${r.retry_count}/${r.max_rounds ?? 2}` : ''
+  const activePatches = r?.rounds?.at(-1)?.patches ?? a.blue_patches
+  const renderPatches = items => items?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
+  const roundLabel = r?.round_count != null ? ` · 轮次 ${r.round_count}/${r.max_rounds ?? 2}` : ''
   const modeTag = r?.retest_mode === 'cloud_verified_replay'
     ? ` ${badge('查看已完成复测', 'good')}`
     : r?.retest_mode === 'local_reverified_after_edit'
       ? ` ${badge('修改后本地重算复测', 'medium')}`
       : ''
   const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}${modeTag}${escape(roundLabel)}</h3>
-    <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${escape(r.remaining_vulnerabilities?.length)}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}` : ''
+    <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${r.remaining_vulnerabilities == null ? '缺少残留明细' : r.remaining_vulnerabilities.length || '已确认无残留'}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}
+    ${r.rounds?.map(group => group.results.map(row => `<details><summary>${escape(group.version)} · ${escape(row.plan_id)} · 商家亏损 ${money(row.simulation.merchant_loss_cents)}</summary><pre>${escape(JSON.stringify({ patch: row.patch, verify: row.verify_proof, simulation: row.simulation_proof }, null, 2))}</pre></details>`).join('')).join('') ?? ''}` : ''
   const errorBox = (r?.error || a.error) ? `<article class="high"><strong>${escape((r?.error || a.error).code)}</strong><p>${escape((r?.error || a.error).message || '流程终止或转人工复核')}</p></article>` : ''
   const candidates = a.candidates?.length ? `<h3>候选风险（未证实）</h3>${a.candidates.map(finding).join('')}` : ''
   const metaTags = [a.source, a.scenario_id, `${a.rule_version}${r ? ` → ${r.rule_version}` : ''}`, a.trace_ref].filter(Boolean)
   return `<div class="tag-row">${metaTags.map(t => badge(t)).join('')}</div>
     ${errorBox}${[a.message, r?.message].filter(Boolean).map(s => `<p>${escape(s)}</p>`).join('')}
-    ${summary}<h3>已验证漏洞证据</h3>${a.vulnerabilities?.map(finding).join('') || '<p>暂无已证实漏洞，不能据此判定安全</p>'}
-    ${candidates}<h3>补丁 Diff</h3>${patches || '<p>暂无可应用补丁</p>'}`
+    ${summary}<h3>${a.error?.code === 'EVIDENCE_CONFLICT' ? '冲突证据待复核' : '已验证漏洞证据'}</h3>${a.vulnerabilities?.map(finding).join('') || '<p>暂无已证实漏洞，不能据此判定安全</p>'}
+    ${candidates}<h3>补丁 Diff</h3>${renderPatches(activePatches) || '<p>暂无可应用补丁</p>'}
+    ${r?.next_patches?.length ? '<h3>下一轮建议（尚未复测）</h3>' + renderPatches(r.next_patches) : ''}`
 }
 
 function curve(before = [], after = []) {
@@ -168,6 +171,7 @@ function metrics(a, r) {
   return `${row('BRS 风险分', '补丁前', '补丁后')}${row('总分 / 100', a?.brs_score_before, r?.brs_score_after)}
     <details><summary>分项与权重</summary>${Object.entries(parts).map(([key, name]) => row(name, a?.brs_components_before?.[key], r?.brs_components_after?.[key])).join('')}</details>
     <h3>模拟资金敞口</h3><p>${escape(a?.disclaimer || '按参数估算，不代表实际损失')}</p>
+    ${a?.loss_source ? row('单笔套利收益', money(a.simulation_params?.loss_per_order_cents), money(r?.simulation_params?.loss_per_order_cents)) : ''}
     ${curve(a?.hourly_loss_curve_before ?? [], r?.hourly_loss_curve_after ?? [])}
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
@@ -237,7 +241,8 @@ function renderBenchmark(data) {
     <details><summary>展开 ${data.preset_count} 组基准明细</summary>${rows}</details>`
 }
 
-export function render({ mode, input, attack: a, retest: r, error, progress, runtimeInfo, benchmark }) {
+export function render(state) {
+  const { mode, input, attack: a, retest: r, error, progress, runtimeInfo, benchmark } = checkedReport(state)
   const busy = Boolean(progress)
   const isApi = mode === 'api'
   const isMock = mode === 'mock'
@@ -276,7 +281,7 @@ export function render({ mode, input, attack: a, retest: r, error, progress, run
   const canRound2 = !isApi && !isMock && Boolean(r?.can_retry)
   const retestBtn = el('retest')
   retestBtn.hidden = !(canRound1 || canRound2)
-  retestBtn.textContent = canRound2 ? '应用第 2 轮增强补丁并复测' : '应用补丁并复测'
+  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测' : '应用补丁并复测'
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
   el('hint').textContent = busy

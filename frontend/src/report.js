@@ -1,3 +1,5 @@
+import { checkedReport } from './api.js'
+
 const value = n => n ?? 'N/A'
 const money = n => n == null ? 'N/A' : `¥${(n / 100).toFixed(2)}`
 const percent = n => n == null ? 'N/A' : `${+(n * 100).toFixed(2)}%`
@@ -8,13 +10,14 @@ function finding(v) {
   const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   const planNote = v.plan_id ? ` [${line(v.plan_id)}]` : ''
   const evWarn = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input) ? '（缺少复算输入）' : ''
-  return `${line(v.rule_id)}${planNote} · ${severity} · ${v.status === 'verified' ? '已验证' : '候选风险'}${evWarn}：${line(v.title)}
+  return `${line(v.rule_id)}${planNote} · ${severity} · ${v.status === 'conflict' ? '证据冲突' : v.status === 'verified' ? '已验证' : '候选风险'}${evWarn}：${line(v.title)}
   - 前置条件：${line(v.precondition)}
   - 步骤：${(v.steps || []).map(line).join(' → ') || 'N/A'}
   - MCP 证据：${line(v.proof?.tool)}，输入 ${line(JSON.stringify(v.proof?.input))}，输出 ${line(JSON.stringify(v.proof?.output))}`
 }
 
-export function markdown({ mode, input, attack, retest, error }) {
+export function markdown(state) {
+  const { mode, input, attack, retest, error } = checkedReport(state)
   if (mode === 'api') {
     const sections = apiSections(input, attack, retest)
     return ['# BreakPoint 促销规则评估报告', ...Object.entries(sections).map(([name, lines]) => `## ${name}\n\n${list(lines)}`), line(error || '')].join('\n\n')
@@ -29,7 +32,7 @@ export function markdown({ mode, input, attack, retest, error }) {
     : mode === 'agentarts'
       ? `华为云 AgentArts（${line(a.source || 'AGENTARTS_CLOUD')}）`
       : `本地真实 MCP 工作流（${line(a.source || 'LOCAL_REAL_MCP')}）`
-  const patches = r.blue_patches?.length ? r.blue_patches : a.blue_patches
+  const patches = r.rounds?.at(-1)?.patches ?? a.blue_patches
   return `# BreakPoint 促销规则评估报告
 
 数据源：${sourceLabel}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
@@ -48,7 +51,7 @@ ${list(a.parsed_rules, rule => `${line(rule.rule_id)}：${line(rule.text)}`)}
 
 未知项：${a.unknowns?.map(line).join('；') || '无记录'}
 
-## 已验证漏洞与证据（${a.status === 'completed' ? '评估完成' : a.status === 'failed' ? '执行阻断' : '需人工复核'}）
+## ${a.error?.code === 'EVIDENCE_CONFLICT' ? '冲突证据待复核' : '已验证漏洞与证据'}（${a.status === 'completed' ? '评估完成' : a.status === 'failed' ? '执行阻断' : '需人工复核'}）
 
 ${list(a.vulnerabilities, finding)}
 
@@ -60,21 +63,28 @@ ${list(a.candidates, finding)}
 
 ${list(patches, patch => `${line(patch.target_rule_id)}${patch.plan_id ? ` [${line(patch.plan_id)}]` : ''}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
 
+${r.next_patches?.length ? '## 下一轮建议（尚未复测）\n\n' + list(r.next_patches, p => line(p.plan_id + ' · ' + p.after_text)) : ''}
+
 ## 复测：${verdict}${r.retest_mode === 'cloud_verified_replay' ? '（查看已完成复测）' : ''}
 
 ${line(r.retest_summary)}
 
 - BRS：${value(a.brs_score_before)} → ${value(r.brs_score_after)}
 - BRS 分项：${line(JSON.stringify(a.brs_components_before))} → ${line(JSON.stringify(r.brs_components_after))}
+- 单笔套利收益基数（分）：${value(a.simulation_params?.loss_per_order_cents)} → ${value(r.simulation_params?.loss_per_order_cents)}
 - 模拟敞口：${money(a.max_loss_before_cents)} → ${money(r.max_loss_after_cents)}，收敛率 ${percent(rate)}，精确基点 ${line(r.exposure_reduction_bps)}
 - 小时序列（分）：${value(a.hourly_loss_curve_before?.join(', '))} → ${value(r.hourly_loss_curve_after?.join(', '))}
 - 正常用户保留度：${percent(r.ux_preservation_score)}（${value(r.normal_user_scenarios_preserved)}/${value(r.normal_user_scenarios_total)}，MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}）
+
+## 逐轮验证证据
+
+${list(r.rounds, group => `${line(group.version)} · 残留 ${group.remaining.map(line).join('、') || '无'}\n${list(group.results, row => `${line(row.plan_id)} · ${line(row.patch.before_text)} → ${line(row.patch.after_text)} · 商家亏损 ${money(row.simulation.merchant_loss_cents)}\n  - ${line(JSON.stringify(row.verify_proof))}\n  - ${line(JSON.stringify(row.simulation_proof))}`)}`)}
 
 ## 未完成项与剩余风险
 
 ${[error, a.error?.code, r.error?.code, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean).map(line).join('；') || '无额外说明'}
 
-${r.remaining_vulnerabilities == null ? '剩余风险待确认' : list(r.remaining_vulnerabilities, finding)}
+${r.remaining_vulnerabilities == null ? '缺少残留明细' : r.remaining_vulnerabilities.length ? list(r.remaining_vulnerabilities, finding) : '已确认无残留'}
 `
 }
 

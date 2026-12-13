@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from '../src/api.js'
+import { validateReductionBps, checkedReport, retestRequest, chaosJob, chaosPresets, chaosRequest, chaosRuntimeStatus, request } from '../src/api.js'
 import { markdown } from '../src/report.js'
-import { attack, retest } from '../src/mock.js'
+import { attack, retest, example } from '../src/mock.js'
 import main from '../../examples/main_case.json' with { type: 'json' }
 import patch from '../../examples/retest_case.json' with { type: 'json' }
 
@@ -108,26 +108,7 @@ test('UX 未达标保留需复核状态，拒绝伪通过、版本或剩余风�
 })
 
 test('chaos 工作流端点、预置列表、运行状态、异步轮询与大基点精度校验', async t => {
-  const chaosAttack = {
-    scenario_id: 'bp-1',
-    rule_version: 'v1',
-    status: 'completed',
-    vulnerabilities: [{ plan_id: 'p1', rule_id: 'R4', status: 'verified' }],
-    candidates: [{ plan_id: 'p2', rule_id: 'R5', status: 'candidate' }],
-    max_loss_before_cents: 8764800
-  }
-  const chaosRetest = {
-    scenario_id: 'bp-1',
-    original_rule_version: 'v1',
-    rule_version: 'v2',
-    status: 'completed',
-    retest_status: 'passed',
-    patch_effective: true,
-    ux_preservation_score: 0.8,
-    ux_threshold: 0.8,
-    max_loss_after_cents: 0,
-    exposure_reduction_bps: '-9999999999999990000'
-  }
+  const { attack: chaosAttack, retest: chaosRetest, input: submitted } = validReport()
   const fakePass = { ...chaosRetest, ux_preservation_score: 0.6 }
   const overlap = { ...chaosAttack, candidates: [{ plan_id: 'p1', rule_id: 'R4', status: 'candidate' }] }
   const { base } = await server(t, [
@@ -145,18 +126,18 @@ test('chaos 工作流端点、预置列表、运行状态、异步轮询与大�
   assert.equal(list[0].id, 'promo-demo-001')
   const st = await chaosRuntimeStatus(base)
   assert.equal(st.local_mcp.ready, true)
-  assert.deepEqual(await chaosRequest('attack', { raw_rule_text: '满300减50' }, base), chaosAttack)
-  const retestBody = { scenario_id: 'bp-1', original_rule_version: 'v1', patches: [], random_seed: 1 }
+  assert.deepEqual(await chaosRequest('attack', submitted, base), chaosAttack)
+  const retestBody = retestRequest(chaosAttack)
   assert.deepEqual(await chaosRequest('retest', retestBody, base), chaosRetest)
   const seen = []
-  const polled = await chaosJob('attack', { raw_rule_text: '满300减50' }, base, {
+  const polled = await chaosJob('attack', submitted, base, {
     interval: 10,
     onProgress: job => seen.push(job.job_status)
   })
   assert.deepEqual(polled, chaosAttack)
   assert.deepEqual(seen, ['running', 'completed'])
   await assert.rejects(chaosRequest('retest', retestBody, base), /UX 阈值/)
-  await assert.rejects(chaosRequest('attack', { raw_rule_text: '满300减50' }, base), /互斥/)
+  await assert.rejects(chaosRequest('attack', submitted, base), /互斥/)
 })
 
 test('报告保留来源、假设、证据、版本、状态和错误，零基线不展示虚假收敛率', () => {
@@ -191,8 +172,168 @@ test('报告保留来源、假设、证据、版本、状态和错误，零基�
     error: ''
   })
   assert.ok(cloudMd.includes('AGENTARTS\\_CLOUD'))
-  assert.ok(cloudMd.includes('10000'))
+  assert.ok(cloudMd.includes('需人工复核'))
+  assert.ok(cloudMd.includes('缺少残留明细'))
+  assert.ok(!cloudMd.includes('复测：通过'))
   assert.ok(cloudMd.includes('限购缺失'))
   assert.ok(cloudMd.includes('缺少复算输入'))
   assert.ok(cloudMd.includes('查看已完成复测'))
+})
+
+function validReport() {
+  const before = main.calculation
+  const after = patch.verification.attack_after
+  const params = { ...main.exposure, loss_per_order_cents: 3300 }
+  const plan = { plan_id: 'p1', rule_id: 'R4', steps: ['退货'], simulate_promo_exploit: before }
+  const proposal = { plan_id: 'p1', target_rule_id: 'R4', before_text: '部分退货', after_text: '重算', suggestion_id: 's1', suggestion_version: 'v2',
+    normalized_text: '重算', original_rule_version: 'v1', operation: 'recalculate_refund', parameters: { refund_policy: after.refund_policy } }
+  const sim = { merchant_loss_cents: 0, exploit_gain_cents: 0 }
+  const submitted = { ...example, raw_rule_text: '满300减50；会员88折；可叠加直播券；部分退货。' }
+  const shared = { ...submitted, execution_mode: 'local_mcp', synthetic_state: null, error: null,
+    brs_score_before: 71, brs_components_before: { exposure: 80, exploitability: 60, impact: 50, confidence: 90 },
+    scenario_id: 'bp-1', attack_snapshot_id: 'snap', status: 'completed',
+    evidence_verified: true, loss_source: 'exploit_gain_cents', max_loss_before_cents: 8764800,
+    hourly_loss_curve_before: Array(24).fill(8764800) }
+  const row = { plan_id: 'p1', rule_id: 'R4', patch: proposal, before, after, simulation: sim, verification, verification_input: { ...patch.verification, ux_threshold: 0.8 },
+    verify_proof: { tool: 'verify_rule_patch', input: { ...patch.verification, ux_threshold: 0.8 }, output: verification },
+    simulation_proof: { tool: 'simulate_promo_exploit', input: after, output: sim } }
+  return JSON.parse(JSON.stringify({ mode: 'chaos', input: submitted,
+    attack: { ...shared, rule_version: 'v1', can_retest: true, blue_patches: [proposal], parsed_rules:
+      ['满300减50', '会员88折', '可叠加直播券', '部分退货'].map((text, i) => ({ text, rule_id: 'R' + (i + 1) })),
+      simulation_params: params, candidates: [{ plan_id: 'p2', rule_id: 'R5', status: 'candidate' }],
+      vulnerabilities: [{ ...plan, status: 'verified', evidence_complete: true, plan_snapshot: plan, recalculated: result,
+        proof: { tool: 'simulate_promo_exploit', input: before, output: result } }] },
+    retest: { ...shared, ...verification, original_rule_version: 'v1', rule_version: 'v2', retest_status: 'passed', verification,
+      brs_score_after: 10, brs_components_after: { exposure: 0, exploitability: 0, impact: 10, confidence: 40 },
+      proof: row.simulation_proof, blue_patches: [proposal], next_patches: [], can_retry: false,
+      round_count: 1, rounds: [{ version: 'v2', patches: [proposal], results: [row], remaining: [], verification }], remaining_vulnerabilities: [],
+      simulation_params_before: params, simulation_params: { ...params, loss_per_order_cents: 0 },
+      hourly_loss_curve_after: Array(24).fill(0), max_loss_after_cents: 0, exposure_reduction_rate: 1, exposure_reduction_bps: 10000 }
+  }))
+}
+
+test('快照、轮次及实际补丁决定重试键', () => {
+  const a = validReport().attack
+  const first = retestRequest(a)
+  assert.deepEqual(first, retestRequest(a))
+  assert.equal(first.patches[0].suggestion_id, 's1')
+  a.blue_patches[0].after_text = '仅记录日志'
+  assert.notEqual(first.idempotency_key, retestRequest(a).idempotency_key)
+  assert.notEqual(retestRequest(a).idempotency_key, retestRequest(a, { round_count: 1 }).idempotency_key)
+})
+
+test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出共用复核结论', async t => {
+  const valid = validReport()
+  assert.equal(checkedReport(valid), valid)
+  assert.match(markdown(valid), /已确认无残留/)
+  for (const mutate of [
+    a => { a.status = 'failed' },
+    a => { a.error = { code: 'EVIDENCE_CONFLICT' } },
+    a => { a.vulnerabilities[0].status = 'candidate' },
+    a => { a.brs_score_before = -1 },
+    a => { a.brs_components_before.impact++ },
+    a => { a.role_checks = { Retest: 'review' } },
+    a => { a.review_role = 'Retest' },
+    (a, r) => { r.review_role = 'Retest' },
+    a => { a.simulation_params.expected_orders++ },
+    a => { a.simulation_params.budget_cap_cents++ },
+    a => { a.simulation_params.random_seed++ },
+    (a, r) => { r.business_params.cost_ratio_bps = 6400 },
+    (a, r) => { r.simulation_params_before.expected_orders++; r.simulation_params.expected_orders++ },
+    a => { a.business_params.cost_ratio_bps = 6400 },
+    a => { a.random_seed++ },
+    a => { a.raw_rule_text += '；退款时原优惠全部保留。' },
+    a => { a.parsed_rules[0].text = '满300减60' },
+    a => { a.synthetic_state = {} },
+    (a, r) => { r.brs_score_after = 98765 },
+    (a, r) => { r.brs_score_after++ },
+    (a, r) => { r.brs_components_after.confidence = 101 },
+    (a, r) => { r.brs_score_before++ },
+    a => { delete a.vulnerabilities[0].proof.input },
+    a => { a.vulnerabilities[0].proof.output.merchant_loss_cents++ },
+    a => { a.vulnerabilities[0].rule_id = 'R999' },
+    a => { a.vulnerabilities[0].proof.output = { valid: true, exploit_gain_cents: 7 } },
+    a => { a.hourly_loss_curve_before[5] = 99999999 },
+    (a, r) => { Object.assign(r.verification, { retest_passed: false, remaining_attack_paths: ['refund'], post_patch_loss_cents: 1200 }) },
+    (a, r) => { r.normal_user_scenarios_preserved = 3 },
+    (a, r) => { r.rounds[0].results[0].verification.retest_passed = false },
+    (a, r) => { r.simulation_params.random_seed++ },
+    (a, r) => { r.random_seed++ },
+    (a, r) => { r.blue_patches[0].after_text = '支持部分退货，退款无需重算优惠。' },
+    (a, r) => { r.proof.output.merchant_loss_cents++ },
+    (a, r) => { r.rounds[0].patches[0].after_text = '退款无需重算优惠。' },
+    (a, r) => { r.rounds[0].results[0].verification_input.attack_after.refund_policy.recalculate_or_claw_back_benefit = false },
+    (a, r) => {
+      for (const p of [r.blue_patches[0], r.rounds[0].patches[0], r.rounds[0].results[0].patch]) p.after_text = p.normalized_text = '仅记录日志'
+    },
+    (a, r) => {
+      for (const p of [r.blue_patches[0], r.rounds[0].patches[0], r.rounds[0].results[0].patch]) p.parameters = {}
+    },
+    (a, r) => { delete r.remaining_vulnerabilities }
+  ]) {
+    const data = validReport()
+    mutate(data.attack, data.retest)
+    const action = mutate.length === 1 ? 'attack' : 'retest'
+    const body = action === 'attack' ? data.input : retestRequest(data.attack)
+    const { base } = await server(t, [[200, data[action]], [200, { job_id: 'a' }], [200, { job_status: 'completed', result: data[action] }]])
+    await assert.rejects(chaosRequest(action, body, base), /不一致/)
+    await assert.rejects(chaosJob(action, body, base), /不一致/)
+    const safe = checkedReport(data)
+    assert.equal(safe.retest.status, 'needs_review')
+    assert.doesNotMatch(JSON.stringify(safe), /"passed"/)
+    assert.doesNotMatch(markdown(data), /复测：通过/)
+  }
+})
+
+test('超大负收敛基点使用字符串无损校验', () => {
+  validateReductionBps(1, 1e15, '-9999999999999990000')
+  assert.throws(() => validateReductionBps(1, 1e15, '-9999999999999990001'), /收敛基点/)
+})
+
+test('证据冲突与缺少复算输入分别标识，复核报告不保留通过结论', () => {
+  for (const missing of [false, true]) {
+    const state = validReport()
+    Object.assign(state.attack, { status: 'needs_review', can_retest: false, error: { code: 'EVIDENCE_CONFLICT' } })
+    if (missing) delete state.attack.vulnerabilities[0].proof.input
+    const report = checkedReport(state)
+    assert.equal(report.attack.vulnerabilities[0].status, 'conflict')
+    assert.equal(report.retest.status, 'needs_review')
+    assert.doesNotMatch(markdown(state), /已验证|复测：通过/)
+    assert.match(markdown(state), missing ? /缺少复算输入/ : /复算冲突/)
+  }
+})
+
+test('画布需五角色一致，完整配套结果也必须匹配实际提交的输入', async t => {
+  const state = validReport()
+  state.mode = 'agentarts'
+  state.attack.execution_mode = state.retest.execution_mode = 'agentarts_cloud'
+  state.attack.brs_basis = 'agentarts_cloud'
+  state.attack.role_checks = { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }
+  assert.equal(checkedReport(state), state)
+  for (const edit of [
+    s => { s.input.business_params.cost_ratio_bps = 6400 },
+    s => {
+      for (const view of [s.input, s.attack, s.retest]) view.business_params.cost_ratio_bps = 6400
+      assert.equal(s.attack.vulnerabilities[0].proof.input.items[0].cost, 18000)
+    },
+    s => {
+      delete s.attack.brs_basis
+      delete s.attack.role_checks
+      s.attack.review_role = 'Retest'
+    },
+    s => { s.input.synthetic_state = { returns: { enforced: false } } },
+    s => { s.attack.role_checks.Retest = 'review' },
+    s => { delete s.attack.role_checks },
+    s => { delete s.attack.role_checks.Parser }
+  ]) {
+    const changed = structuredClone(state)
+    edit(changed)
+    const body = { ...changed.input, execution_mode: 'agentarts_cloud' }
+    const { base } = await server(t, [[200, changed.attack], [200, { job_id: 'a' }], [200, { job_status: 'completed', result: changed.attack }]])
+    await assert.rejects(chaosRequest('attack', body, base), /不一致/)
+    await assert.rejects(chaosJob('attack', body, base), /不一致/)
+    assert.equal(checkedReport(changed).attack.can_retest, false)
+    assert.doesNotMatch(JSON.stringify(checkedReport(changed)), /"passed"/)
+    assert.doesNotMatch(markdown(changed), /复测：通过/)
+  }
 })

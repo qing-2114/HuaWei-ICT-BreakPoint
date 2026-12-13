@@ -228,7 +228,7 @@ class RoleTests(unittest.TestCase):
         for field, value in (
             ("plan_id", "alternate"),
             ("target_rule_id", "R1"),
-            ("operation", "reconcile_cumulative_refund"),
+            ("operation", "recheck_single_refund"),
             ("mechanism", "任何订单不予退货"),
             ("business_impact", "所有用户均不能使用任何优惠"),
         ):
@@ -250,7 +250,7 @@ class RoleTests(unittest.TestCase):
             previous_patches=deepcopy(out["blue_patches"]),
         )
         out["blue_patches"][0]["after_text"] += "。"
-        for op in ("recalculate_refund", "reconcile_cumulative_refund"):
+        for op in ("recalculate_refund", "recheck_single_refund"):
             out["blue_patches"][0]["operation"] = op
             with self.assertRaises(ValueError):
                 check_role("blue", inputs, out)

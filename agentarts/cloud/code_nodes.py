@@ -126,7 +126,6 @@ p_helpers = p[: p.index("def _validate(")]
 cov_plans = cov[cov.index("TRIGGER =") : cov.index("def simulate_plans")]
 policy = (
     """import re
-from typing import Optional
 def deepcopy(a):
     return json.loads(pack(a))
 SIM='simulate_promo_exploit'
@@ -134,6 +133,7 @@ EST='estimate_financial_exposure'
 """
     + p_helpers
     + sc_val
+    + sc[sc.index("def return_batches") : sc.index("def settle_returns")]
     + cov_plans
     + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
     + pol[pol.index("_RECALC =") : pol.index("_REASONS =")]
@@ -200,8 +200,8 @@ if agree(d,args,'Parser','types',[x['type'] for x in d.get('parser',{}).get('par
             for item in ps:
                 item['estimate_financial_exposure']=dict(est_tpl)
             d['attack_plans']=ps
-        except Exception:
-            fail(d,'INVALID_INPUT','failed')
+        except ValueError as exc:
+            d.update(status='failed',error=d.get('error') or dict(code='INVALID_INPUT',message=str(exc)))
             d['attack_plans']=[]
     else:
         d['attack_plans']=plans_for(d)
@@ -229,11 +229,15 @@ if agree(d,args,'Red','ready',[x['plan_id'] for x in d['candidates'] if x['missi
         if x['missing_evidence_code']!='READY':
             continue
         req_copy=deepcopy(x['simulate_promo_exploit'])
-        result=simulate_promo_exploit(req_copy)
+        try:
+            result=simulate_promo_exploit(req_copy)
+        except ValueError as exc:
+            d.update(status='failed',error=dict(code='INVALID_INPUT',plan_id=x['plan_id'],message=str(exc)),proofs=[])
+            break
         d['tool_trace'].append('simulate_promo_exploit')
         d['simulations'].append(dict(plan_id=x['plan_id'],request=req_copy,result=result))
         if d.get('extended'):
-            if result['valid'] and result['exploit_gain_cents']>0 and result['calculation_trace']:
+            if result['valid'] and (result['exploit_gain_cents']>0 or result['rule_violation']) and result['calculation_trace']:
                 d['proofs'].append(dict(plan=deepcopy(x),request=req_copy,result=result))
         elif x['strategy']=='partial_refund' and result['valid'] and result['merchant_loss_cents']>0 and result['exploit_gain_cents']>0 and result['calculation_trace']:
             d['proofs'].append(dict(plan=deepcopy(x),request=req_copy,result=result))
@@ -301,53 +305,40 @@ return {'state':pack(d),'task':task}
 """)
 patchlib = (
     """import re
-from typing import Optional
 def deepcopy(a):
     return json.loads(pack(a))
 SIM='simulate_promo_exploit'
 EST='estimate_financial_exposure'
 """
-    + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
+    + guard[guard.index("_ACTION =") : guard.index("_DENIAL =")]
+    + guard[guard.index("def refund_rules") : guard.index("_KINDS =")]
     + cov[cov.index("ACTIONS =") : cov.index("def build_plans")]
     + cov[cov.index("def make_patch") : cov.index("def verify_plans")]
     + pol[pol.index("def render_patch") : pol.index("def _retest")]
 )
+patchlib += """
+def approved_plans(d):
+    rows={}
+    version='v'+str(int(d['rule_version'][1:])+1)
+    standard={} if d.get('extended') else {p['plan_id']:p for p in _blue(d)['blue_patches']}
+    for item in d['proofs']:
+        plan=item['plan']
+        pid=plan['plan_id']
+        before=deepcopy(item['request'])
+        if d.get('extended'):
+            patch=make_patch(d,plan,plan['strategy']=='returns' and before['state']['enforced'])
+        else:
+            patch=standard[pid]
+        patch=bind_action(patch,d['rule_version'],version)
+        rows[pid]=dict(plan=plan,before=before,after=apply_action(before,patch),patch=patch)
+    return rows
+"""
 blue = patchlib + body("""
 if d['status']=='running':
     expected=[dict(plan_id=v['plan_id'],rule_id=v['rule_id']) for v in d['vulnerabilities']]
     if agree(d,args,'Blue','targets',expected):
-        proofs=d.get('proofs') or []
-        plan_states={}
-        patches=[]
-        if d.get('extended'):
-            for item in proofs:
-                plan=item['plan']
-                pid=plan['plan_id']
-                before=deepcopy(item['request'])
-                after=deepcopy(before)
-                after['state']['enforced']=True
-                if plan['strategy']=='returns' and before['state']['enforced']:
-                    after['cumulative']=True
-                patch=make_patch(d,plan,after.get('cumulative',False))
-                patches.append(patch)
-                plan_states[pid]=dict(plan=plan,before=before,after=after,patch=patch)
-            d['blue_patches']=patches
-        else:
-            d.update(_blue(d))
-            for idx,item in enumerate(proofs):
-                plan=item['plan']
-                pid=plan['plan_id']
-                before=deepcopy(item['request'])
-                after=dict(deepcopy(before),refund_policy={'recalculate_or_claw_back_benefit':True})
-                patch=d['blue_patches'][idx] if idx<len(d['blue_patches']) else d['blue_patches'][0]
-                if 'plan_id' not in patch:
-                    patch=dict(patch,plan_id=pid)
-                    d['blue_patches'][idx]=patch
-                plan_states[pid]=dict(plan=plan,before=before,after=after,patch=patch)
-        d['plan_states']=plan_states
-        first=plan_states[d['proof']['plan']['plan_id']]
-        d['before']=first['before']
-        d['after']=first['after']
+        d['plan_states']=approved_plans(d)
+        d['blue_patches']=[row['patch'] for row in d['plan_states'].values()]
 return {'state':pack(d)}
 """)
 pairs = [{"before": x["before"], "after": x["after"]} for x in rows]
@@ -367,17 +358,25 @@ def test_round(d):
     remaining=[]
     for pid,row in plan_states.items():
         before=deepcopy(row['before'])
-        after=deepcopy(row['after'])
-        normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y)) for x,y in NORMAL]
-        payload=dict(attack_before=before,attack_after=after,normal_user_scenarios=normals,ux_threshold=0.80)
-        v=verify_rule_patch(payload)
-        a=simulate_promo_exploit(after)
+        row['patch']=bind_action(row['patch'], d['rule_version'], 'v'+str(int(d['rule_version'][1:])+1+d['retry_count']))
+        after=apply_action(before,row['patch'])
+        row['after']=after
+        try:
+            normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y) if row["patch"]["parameters"] else x) for x,y in NORMAL]
+            payload=dict(attack_before=before,attack_after=after,normal_user_scenarios=normals,ux_threshold=0.80)
+            v=verify_rule_patch(payload)
+            a=simulate_promo_exploit(after)
+        except ValueError as exc:
+            d.update(status='failed',error=verification_error(pid,exc),blue_patches=[],rounds=[],vulnerabilities=[])
+            for key in ('verification','simulation_after','patch_version'):
+                d.pop(key,None)
+            return [],0
         d['tool_trace'].extend(['verify_rule_patch','simulate_promo_exploit'])
         row['verification']=v
         row['simulation']=a
         if not v['patch_effective'] or (not d.get('extended') and a['merchant_loss_cents']>0) or a['exploit_gain_cents']>0:
             remaining.append(pid)
-        per_plan.append(dict(plan_id=pid,rule_id=row['plan']['rule_id'],before=before,after=after,patch=row['patch'],verification=v,simulation=a))
+        per_plan.append(dict(plan_id=pid,rule_id=row['plan']['rule_id'],before=before,after=after,patch=row['patch'],verification_input=payload,verification=v,simulation=a))
     weakest=min(per_plan,key=lambda x:x['verification']['ux_preservation_score'])
     worst=max(per_plan,key=lambda x:(x['simulation']['exploit_gain_cents'],x['simulation']['merchant_loss_cents']))
     ux=weakest['verification']['ux_preservation_score']
@@ -390,6 +389,10 @@ def test_round(d):
     + patchlib
     + body("""
 if d['status']=='running':
+    approved=approved_plans(d)
+    if d.get('plan_states')!=approved or d.get('blue_patches')!=[row['patch'] for row in approved.values()]:
+        fail(d,'EVIDENCE_CONFLICT')
+if d['status']=='running':
     remaining,ux=test_round(d)
     if remaining and ux>=0.8:
         d.update(retry_count=1,remaining_attack_paths=remaining)
@@ -398,15 +401,14 @@ if d['status']=='running':
             for pid in remaining:
                 row=d['plan_states'][pid]
                 if row['plan']['strategy']=='returns' and not row['after'].get('cumulative'):
-                    row['after']=dict(deepcopy(row['after']),cumulative=True)
                     row['patch']=make_patch(d,row['plan'],True)
                     updated=True
             if updated:
                 test_round(d)
         else:
             d.update(_blue(d))
-            for idx,(pid,row) in enumerate(d['plan_states'].items()):
-                patch=d['blue_patches'][idx] if idx<len(d['blue_patches']) else d['blue_patches'][0]
+            for pid,row in d['plan_states'].items():
+                patch=next(p for p in d['blue_patches'] if p['plan_id']==pid)
                 row['patch']=dict(patch,plan_id=pid)
             test_round(d)
 return {'state':pack(d)}
@@ -420,7 +422,7 @@ if d['status']=='running':
     d.update(exposure_after=exp,max_loss_after_cents=exp['max_loss_cents'])
     risk=calculate_risk_metrics(dict(loss_before_cents=d['max_loss_before_cents'],loss_after_cents=exp['max_loss_cents']))
     d['tool_trace'].extend(['estimate_financial_exposure','calculate_risk_metrics'])
-    d.update(brs_score_after=risk['brs_score'],exposure_reduction_rate=risk['exposure_reduction_rate'],ux_preservation_score=d['verification']['ux_preservation_score'])
+    d.update(brs_score_after=risk['brs_score'],exposure_reduction_rate=risk['exposure_reduction_rate'] if d['max_loss_before_cents'] else None,ux_preservation_score=d['verification']['ux_preservation_score'])
     task=pack(dict(verification=d['verification'],rounds=len(d['rounds']),after=d['simulation_after'],extended=bool(d.get('extended'))))
 return {'state':pack(d),'task':task}
 """)
@@ -434,12 +436,16 @@ if d['status']=='running':
             d.update(status='completed',retest_status='passed')
         else:
             low=v['ux_preservation_score']<0.8
-            d.update(retest_status='failed',retry_count=0 if low else 2)
-            fail(d,'UX_REGRESSION_FAILED' if low else 'MAX_RETRY_EXCEEDED')
+            d.update(retest_status='failed',retry_count=0 if low else len(d['rounds']))
+            fail(d,'UX_REGRESSION_FAILED' if low else ('MAX_RETRY_EXCEEDED' if len(d['rounds'])==2 else 'RESIDUAL_RISK'))
 keys='scenario_id rule_version patch_version status error retest_status retry_count source engine parameter_basis role_checks review_role knowledge brs_score_before brs_score_after max_loss_before_cents max_loss_after_cents exposure_reduction_rate ux_preservation_score verification disclaimer parser candidates vulnerabilities blue_patches simulation_after rounds tool_trace'.split()
 out={k:d[k] for k in keys if k in d}
+if d.get('extended'):
+    out['boundary_probes']=[dict(plan_id=x['plan_id'],result=x['result']) for x in d.get('simulations',[]) if x['request']['exploit_action']=='boundary']
 if 'request' in d:
     out.update(business_params=d['request']['business_params'],random_seed=d['request']['random_seed'])
+if 'verification' in d:
+    out['remaining_vulnerabilities']=[row for row in d['rounds'][-1]['results'] if row['plan_id'] in d['verification']['remaining_attack_paths']]
 if 'exposure_before' in d:
     out['exposure_summary']={k:v for k,v in d['exposure_before'].items() if k!='hourly_series'}
     out['hourly_loss_curve_before']=[h['max_loss_cents'] for h in d['exposure_before']['hourly_series']]

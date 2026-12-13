@@ -307,9 +307,7 @@ class FaultTests(unittest.TestCase):
             self.assertEqual(len(request["normal_user_scenarios"]), 5)
             self.assertEqual(request["normal_user_scenarios"], seen[0]["normal_user_scenarios"])
             patch = rounds[i]["blue"]["blue_patches"][0]
-            self.assertEqual(
-                patch["operation"], ["recalculate_refund", "reconcile_cumulative_refund"][i]
-            )
+            self.assertEqual(patch["operation"], ["recalculate_refund", "recheck_single_refund"][i])
             self.assertEqual(patch["plan_id"], report["attack_plans"][0]["plan_id"])
         return report
 

@@ -188,7 +188,7 @@ def test_chaos_two_round_cumulative_returns_and_cost_6400_exhausted():
         json={
             "scenario_id": cumulative_attack["scenario_id"],
             "original_rule_version": "v1",
-            "patches": round1["blue_patches"],
+            "patches": round1["next_patches"],
             "random_seed": 20261212,
             "idempotency_key": "r2",
         },
@@ -236,7 +236,7 @@ def test_chaos_two_round_cumulative_returns_and_cost_6400_exhausted():
         json={
             "scenario_id": atk6400["scenario_id"],
             "original_rule_version": "v1",
-            "patches": r1["blue_patches"],
+            "patches": r1["next_patches"],
             "random_seed": 20261212,
             "idempotency_key": "c6400-2",
         },
@@ -593,7 +593,7 @@ def test_p0_01_multi_vuln_plan_binding_conflict_and_ineffective_patch_rejection(
         json={
             "scenario_id": "promo-mixed-check",
             "original_rule_version": "v1",
-            "patches": ineffective["blue_patches"],
+            "patches": ineffective["next_patches"],
             "random_seed": 20261212,
             "idempotency_key": "mixed-fixed",
         },
@@ -636,7 +636,9 @@ def test_p0_02_and_p1_02_cloud_evidence_curves_and_modified_patch_guard():
     from breakpoint_mcp.promo import simulate_promo_exploit
 
     SnapshotTests.setUpClass()
-    cloud_payload = SnapshotTests().replay(MAIN_ATTACK["raw_rule_text"])
+    cloud_payload = SnapshotTests().replay(
+        json.dumps({"scenario_id": "cloud-v12", "rule_version": "v1", "request": MAIN_ATTACK})
+    )
 
     def make_client(reply):
         return httpx.Client(
@@ -753,3 +755,625 @@ def test_p0_02_and_p1_02_cloud_evidence_curves_and_modified_patch_guard():
     assert legacy_modified["status"] == "needs_review"
     assert legacy_modified["retest_status"] == "failed"
     assert legacy_modified["error"]["code"] == "PATCH_MODIFIED_REQUIRES_RERUN"
+
+
+@pytest.fixture(scope="module")
+def canvas_cases():
+    from agentarts.tests.test_cloud import SnapshotTests
+    from breakpoint_api.presets import PRESETS
+
+    SnapshotTests.setUpClass()
+    cases = {}
+    for preset in PRESETS:
+        name = preset["id"]
+        if name not in (
+            "promo-demo-001",
+            "promo-mixed-check",
+            "promo-cost-6400",
+            "promo-cumulative-returns",
+        ):
+            continue
+        request = {k: preset[k] for k in MAIN_ATTACK}
+        q = {"scenario_id": name, "rule_version": "v1", "request": request}
+        if preset.get("synthetic_state"):
+            q["synthetic_state"] = preset["synthetic_state"]
+        body = {
+            **request,
+            "scenario_id": name,
+            "synthetic_state": q.get("synthetic_state"),
+            "execution_mode": "agentarts_cloud",
+        }
+        cases[name] = (body, SnapshotTests().replay(json.dumps(q)))
+    return cases
+
+
+def submit(action, body, scope, asynchronous):
+    prefix = "/api/v1/chaos/"
+    headers = {"X-Caller-Scope": scope}
+    response = client.post(
+        prefix + ("jobs/" if asynchronous else "") + action, json=body, headers=headers
+    )
+    if not asynchronous or not response.is_success:
+        return response.status_code, response.json()
+    for _ in range(400):
+        job = client.get(prefix + "jobs/" + response.json()["job_id"], headers=headers).json()
+        if job["job_status"] == "completed":
+            return 200, job["result"]
+        if job["job_status"] == "failed":
+            return job["error"]["status_code"], {"detail": job["error"]}
+        time.sleep(0.025)
+    pytest.fail("job timeout")
+
+
+def resubmit(a, key="first"):
+    return {
+        "scenario_id": a["scenario_id"],
+        "original_rule_version": a["rule_version"],
+        "attack_snapshot_id": a["attack_snapshot_id"],
+        "patches": a["blue_patches"],
+        "random_seed": a["random_seed"],
+        "idempotency_key": key,
+    }
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("cloud", [False, True])
+def test_snapshot_replay_conflict_and_cap(canvas_cases, asynchronous, cloud):
+    from concurrent.futures import ThreadPoolExecutor
+
+    scope = f"snapshot-{asynchronous}-{cloud}"
+    payload, raw = canvas_cases["promo-demo-001"]
+    if not cloud:
+        payload = dict(payload, execution_mode="local_mcp")
+
+    def send(body):
+        return submit("retest", body, scope, asynchronous)
+
+    with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+        _, attack = submit("attack", payload, scope, asynchronous)
+        original = resubmit(attack)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = list(pool.map(send, [original] * 3))
+        assert all(x == responses[0] for x in responses)
+        code, first = responses[0]
+        assert code == 200 and first["round_count"] == 1 and first["retest_status"] == "passed"
+        for mutation in ({"after_text": "支持部分退货（仅记录日志）"}, {"plan_id": "stock_R4"}):
+            code, err = send(dict(original, patches=[dict(original["patches"][0], **mutation)]))
+            assert code == 409 and err["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+        assert send(dict(original, target_round=2))[0] == 409
+        assert send(dict(original, idempotency_key="new-key", target_round=2))[0] == 409
+        assert send(dict(original, random_seed=1))[0] == 409
+        changed = dict(
+            original,
+            idempotency_key="changed",
+            patches=[dict(original["patches"][0], after_text="支持部分退货（仅记录日志）")],
+        )
+        code, second = send(changed)
+        assert code == 200 and second["round_count"] == 2 and second["retest_status"] == "failed"
+        assert second["simulation_params"]["loss_per_order_cents"] == 3300
+        assert second["max_loss_after_cents"] == 8764800
+        assert second["exposure_reduction_rate"] == second["exposure_reduction_bps"] == 0
+        assert send(original) == responses[0]
+        assert send(dict(original, idempotency_key="third"))[0] == 409
+        _, new = submit("attack", payload, scope, asynchronous)
+        assert new["attack_snapshot_id"] != attack["attack_snapshot_id"]
+        assert send(original)[0] == 409
+        assert send(resubmit(new, "fresh"))[1]["round_count"] == 1
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_proposal_is_server_owned(canvas_cases, cloud):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    payload, raw = canvas_cases["promo-demo-001"]
+    if not cloud:
+        payload = dict(payload, execution_mode="local_mcp")
+    for text in (
+        "支持部分退货，退款无需重算优惠。",
+        "支持部分退货，是否需要重算优惠由运营另行决定。",
+        "支持部分退货（仅记录日志）",
+    ):
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            attack = runner.run_attack(payload)
+        body = resubmit(attack)
+        body["patches"][0].update(
+            after_text=text,
+            operation="recalculate_refund",
+            parameters={"refund_policy": {"recalculate_or_claw_back_benefit": True}},
+        )
+        result = runner.run_retest(body)
+        assert result["retest_status"] == "failed"
+        assert result["post_patch_loss_cents"] == 1200
+        row = result["rounds"][0]["results"][0]
+        assert row["before"] == row["after"]
+        assert row["patch"]["operation"] == "unchanged"
+
+
+@pytest.mark.parametrize("asynchronous", [True, False])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "cent",
+        "minus",
+        "rule",
+        "swap",
+        "terminal",
+        "ux",
+        "curve",
+        "curve_after",
+        "peak_summary",
+        "summary_after",
+        "role",
+        "brs",
+        "brs_part",
+        "swap_attack",
+        "inconsistent",
+        "version",
+        "plan",
+        "basis",
+        "steps",
+        "action",
+    ],
+)
+def test_bad_canvas_cannot_pass(canvas_cases, case, asynchronous):
+    from copy import deepcopy
+
+    name = "promo-mixed-check" if case in ("swap", "swap_attack") else "promo-demo-001"
+    body, raw = deepcopy(canvas_cases[name])
+    finding = raw["vulnerabilities"][0]
+    evidence = finding["evidence"]
+    if case == "missing":
+        del evidence["request"]
+    elif case in ("cent", "minus"):
+        evidence["result"]["merchant_loss_cents"] += 1 if case == "cent" else -1
+    elif case == "rule":
+        finding["rule_id"] = "R999"
+    elif case == "swap":
+        other = raw["vulnerabilities"][1]["evidence"]
+        evidence["result"], other["result"] = other["result"], evidence["result"]
+    elif case == "terminal":
+        raw["verification"].update(
+            retest_passed=False, remaining_attack_paths=["refund"], post_patch_loss_cents=1200
+        )
+    elif case == "ux":
+        raw["verification"]["normal_user_scenarios_preserved"] = 3
+    elif case == "curve":
+        raw["hourly_loss_curve_before"][5] = 99999999
+    elif case == "curve_after":
+        raw["hourly_loss_curve_after"][5] = 99999999
+    elif case == "peak_summary":
+        raw["exposure_summary"]["max_loss_cents"] += 1
+    elif case == "summary_after":
+        raw["exposure_summary_after"]["p95_loss_cents"] += 1
+    elif case == "role":
+        raw["role_checks"]["Retest"] = "review"
+    elif case == "brs":
+        raw["brs_score_before"] = 98765
+    elif case == "brs_part":
+        raw["brs_components"]["financial_exposure_score"] += 1
+    elif case == "swap_attack":
+        other = raw["vulnerabilities"][1]["evidence"]
+        evidence["result"], other["result"] = other["result"], evidence["result"]
+    elif case == "inconsistent":
+        raw["rounds"][0]["results"][0]["verification"]["retest_passed"] = False
+    elif case == "version":
+        raw["patch_version"] = "v9"
+    elif case == "plan":
+        raw["rounds"][0]["results"] = []
+    elif case == "steps":
+        finding["steps"] = []
+    elif case == "basis":
+        raw["exposure_summary_after"]["simulation_parameters"]["random_seed"] = 1
+    else:
+        raw["blue_patches"][0]["after_text"] = "支持部分退货，退款无需重算优惠。"
+    scope = f"conflict-{case}-{asynchronous}"
+    with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+        code, attack = submit("attack", body, scope, asynchronous)
+    assert code == 200 and attack["status"] == "needs_review"
+    assert not attack["can_retest"] and attack["error"]["code"] == "EVIDENCE_CONFLICT"
+    assert attack["error"]["plan_id"] == finding["plan_id"]
+    code, retest = submit(
+        "retest", dict(resubmit(attack), patches=raw["blue_patches"]), scope, asynchronous
+    )
+    assert code == 422 or retest["retest_status"] == "failed"
+
+
+def test_every_round_is_replayable_and_residuals_are_retained(canvas_cases):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+    from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
+
+    for name, (payload, raw) in canvas_cases.items():
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            attack = runner.run_attack(payload)
+        assert attack["can_retest"], attack["error"]
+        result = runner.run_retest(resubmit(attack))
+        assert len(result["rounds"]) == len(raw["rounds"])
+        for group in result["rounds"]:
+            for row in group["results"]:
+                assert (
+                    verify_rule_patch(row["verify_proof"]["input"]) == row["verify_proof"]["output"]
+                )
+                assert (
+                    simulate_promo_exploit(row["simulation_proof"]["input"])
+                    == row["simulation_proof"]["output"]
+                )
+        if name == "promo-cost-6400":
+            assert result["error"]["code"] == "MAX_RETRY_EXCEEDED"
+            assert result["round_count"] == 2
+            assert group["patches"][0]["operation"] == "recheck_single_refund"
+            assert "仅复核单次退款" in group["patches"][0]["after_text"]
+            (residual,) = result["remaining_vulnerabilities"]
+            assert residual["plan_id"] == "refund"
+            assert residual["proof"]["output"]["merchant_loss_cents"] == 1200
+        else:
+            assert result["retest_status"] == "passed" and result["remaining_vulnerabilities"] == []
+        if name == "promo-mixed-check":
+            assert [x["plan_id"] for x in group["results"]] == ["user_R3", "stock_R4"]
+
+
+def test_old_worker_cannot_commit_over_new_attack():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
+
+    runner = ChaosOrchestrator()
+    payload = dict(MAIN_ATTACK, scenario_id="replace")
+    old = runner.run_attack(payload)
+    entered = Event()
+    release = Event()
+    evaluate = runner._retest
+
+    def paused(*args):
+        entered.set()
+        assert release.wait(10)
+        return evaluate(*args)
+
+    with patch.object(runner, "_retest", paused), ThreadPoolExecutor() as pool:
+        task = pool.submit(runner.run_retest, resubmit(old))
+        assert entered.wait(5)
+        new = runner.run_attack(payload)
+        release.set()
+        with pytest.raises(OrchestratorError, match="快照已替换"):
+            task.result()
+    assert runner.run_retest(resubmit(new, "new"))["round_count"] == 1
+
+
+def replay_body(body):
+    from agentarts.tests.test_cloud import SnapshotTests
+
+    scenario = {
+        "scenario_id": body["scenario_id"],
+        "rule_version": "v1",
+        "request": {k: body[k] for k in MAIN_ATTACK},
+    }
+    if body.get("synthetic_state") is not None:
+        scenario["synthetic_state"] = body["synthetic_state"]
+    return SnapshotTests().replay(json.dumps(scenario))
+
+
+@pytest.mark.parametrize(
+    "clause", ["；退款无需重算优惠。", "；退款是否重算优惠由运营另行决定。", "，退款无需重算优惠。"]
+)
+def test_complete_refund_policy_and_conflicting_edit(canvas_cases, clause):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    original = canvas_cases["promo-demo-001"][0]
+    body = dict(original, raw_rule_text=original["raw_rule_text"][:-1] + clause)
+    raw = replay_body(body)
+    edited = clause.startswith("，")
+    if not edited:
+        assert raw["status"] == "needs_review"
+        assert raw["merchant_loss_after_cents"] == 1200
+    for mode in ("local_mcp", "agentarts_cloud"):
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            attack = runner.run_attack(dict(body, execution_mode=mode))
+        request = resubmit(attack)
+        if edited:
+            request["patches"][0]["after_text"] = (
+                "支持部分退货，退款无需重算优惠，退款时按保留商品重算优惠。"
+            )
+        result = runner.run_retest(request)
+        assert result["retest_status"] == "failed"
+        assert result["post_patch_loss_cents"] == 1200
+        assert result["max_loss_after_cents"] == result["max_loss_before_cents"] == 8764800
+        for group in result["rounds"]:
+            row = group["results"][0]
+            assert row["after"] == row["before"]
+            assert not row["patch"]["parameters"]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_slow_attack_cannot_replace_fresh_snapshot(canvas_cases, asynchronous):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    scope = f"late-attack-{asynchronous}"
+    body, raw = canvas_cases["promo-demo-001"]
+    entered, release = Event(), Event()
+
+    def slow(*args, **kwargs):
+        entered.set()
+        assert release.wait(20)
+        return raw
+
+    with (
+        patch("breakpoint_api.orchestrator.invoke_workflow", side_effect=slow),
+        ThreadPoolExecutor() as pool,
+    ):
+        old = pool.submit(submit, "attack", body, scope, asynchronous)
+        assert entered.wait(5)
+        fresh = dict(
+            canvas_cases["promo-cost-6400"][0],
+            scenario_id=body["scenario_id"],
+            execution_mode="local_mcp",
+        )
+        code, attack = submit("attack", fresh, scope, asynchronous)
+        release.set()
+        assert code == 200
+        code, err = old.result()
+        assert code == 409 and err["detail"]["code"] == "STALE_SNAPSHOT"
+    request = resubmit(attack)
+    code, result = submit("retest", request, scope, asynchronous)
+    assert code == 200 and result["business_params"]["cost_ratio_bps"] == 6400
+    assert result["post_patch_loss_cents"] == 1200 and result["retest_status"] == "failed"
+    del request["attack_snapshot_id"]
+    code, err = submit("retest", request, scope, asynchronous)
+    assert code == 409 and err["detail"]["code"] == "STALE_SNAPSHOT"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_custom_runtime_recomputes_entire_curve(asynchronous):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    scope = f"custom-{asynchronous}"
+    body = dict(MAIN_ATTACK, scenario_id=scope)
+    custom = ChaosOrchestrator().run_attack(body)
+    custom.update(max_loss_before_cents=99999999, hourly_loss_curve_before=[99999999] * 24)
+    custom["exposure_summary_before"]["max_loss_cents"] = 99999999
+    with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=custom):
+        code, attack = submit(
+            "attack", dict(body, execution_mode="agentarts_cloud"), scope, asynchronous
+        )
+    assert code == 200 and not attack["evidence_verified"] and not attack["can_retest"]
+    assert attack["error"]["code"] == "EVIDENCE_CONFLICT"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_matrix_12_missing_stock_bridge(canvas_cases, asynchronous):
+    from copy import deepcopy
+
+    body = deepcopy(canvas_cases["promo-mixed-check"][0])
+    del body["synthetic_state"]["stock"]
+    raw = replay_body(body)
+    with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+        code, attack = submit("attack", body, f"missing-stock-{asynchronous}", asynchronous)
+    assert code == 200 and attack["status"] == "needs_review" and not attack["can_retest"]
+    assert attack["error"]["code"] == "UNVERIFIED_RISK"
+    assert [v["plan_id"] for v in attack["vulnerabilities"]] == ["user_R3"]
+    assert [(v["plan_id"], v["missing_evidence_code"]) for v in attack["candidates"]] == [
+        ("stock_R4", "STOCK_STATE")
+    ]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_frozen_baseline_stops_after_actual_ux_regression(asynchronous):
+    from copy import deepcopy
+
+    from agentarts.workflow.coverage import boundary_pairs
+    from breakpoint_mcp.promo import simulate_promo_exploit
+
+    scope = f"low-ux-{asynchronous}"
+    body = dict(
+        MAIN_ATTACK,
+        scenario_id=scope,
+        raw_rule_text="会员88折；会员88折；舍入边界。",
+        business_params=dict(MAIN_ATTACK["business_params"], average_order_value_cents=30002),
+        synthetic_state={"boundary": {"max_rounding_delta_cents": 0, "enforced": False}},
+    )
+    code, attack = submit("attack", body, scope, asynchronous)
+    assert code == 200 and attack["can_retest"]
+    baseline = boundary_pairs(True)
+    for pair in baseline:
+        assert pair["before"]["items"][0]["unit_price"] not in (30003, 30205)
+        for phase in ("before", "after"):
+            sim = simulate_promo_exploit(pair[phase])
+            assert not sim["rule_violation"]
+            assert all(sim[k] == v for k, v in pair["expected"].items())
+    broken = deepcopy(baseline)
+    for pair in broken[:2]:
+        pair["after"]["state"]["min_paid_cents"] = pair["expected"]["final_paid_cents"] + 1
+    request = resubmit(attack)
+    with patch("breakpoint_api.evidence.normal_pairs", return_value=broken):
+        code, result = submit("retest", request, scope, asynchronous)
+    assert code == 200 and result["ux_preservation_score"] == 0.6 and not result["can_retry"]
+    assert result["error"]["code"] == "UX_REGRESSION_FAILED"
+    assert submit("retest", request, scope, asynchronous) == (code, result)
+    code, err = submit(
+        "retest", dict(request, idempotency_key="second", target_round=2), scope, asynchronous
+    )
+    assert code == 409 and err["detail"]["code"] == "UX_REGRESSION_FAILED"
+
+
+def test_all_canvas_gap_codes_have_review_instructions():
+    from agentarts.agents.policy import render_suggestion
+    from breakpoint_mcp.scenarios import MISSING_EVIDENCE
+
+    codes = set(MISSING_EVIDENCE.values()) | {
+        "ORDER_STATE",
+        "EXCLUSIVE_STATE",
+        "MISSING_OFFERS",
+        "LIMIT_MISMATCH",
+        "CAP_MISMATCH",
+        "UNCERTAIN_RULE",
+        "UNKNOWN_RULE",
+        "NOT_REPRODUCED",
+    }
+    for code in codes:
+        tip = {"plan_id": "review_R1", "rule_id": "R1", "missing_evidence_code": code}
+        assert "待调查" in render_suggestion(tip)
+
+
+def test_log_only_then_single_refund_recheck():
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    runner = ChaosOrchestrator()
+    attack = runner.run_attack(MAIN_ATTACK)
+    first = resubmit(attack)
+    first["patches"][0]["after_text"] = "支持部分退货（仅记录日志）"
+    failed = runner.run_retest(first)
+    assert failed["blue_patches"] == failed["rounds"][0]["patches"]
+    assert failed["blue_patches"][0]["operation"] == "unchanged"
+    assert failed["next_patches"][0]["operation"] == "recheck_single_refund"
+    second = runner.run_retest(
+        dict(first, idempotency_key="new", target_round=2, patches=failed["next_patches"])
+    )
+    assert second["retest_status"] == "passed" and not second["next_patches"]
+    assert second["blue_patches"] == second["rounds"][1]["patches"]
+    assert "仅复核单次退款" in second["blue_patches"][0]["after_text"]
+    assert second["proof"]["input"]["refund_policy"] == {"recalculate_or_claw_back_benefit": True}
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix", "loss"),
+    [
+        ("promo-demo-001", "；退款时原优惠全部保留。", 1200),
+        ("promo-demo-001", "，退款无需重算优惠；退款时严禁重算优惠。", 1200),
+        ("promo-demo-001", "，退款无需重算优惠；退款时不允许重算优惠。", 1200),
+        ("promo-demo-001", "；活动预算不限，原优惠全部保留。", 1200),
+        ("promo-demo-001", "；退款时重算优惠；活动预算不限，保留原优惠。", 1200),
+        ("promo-demo-001", "；退款时重算优惠，退款方式另议。", 1200),
+        ("promo-demo-001", "；退款时重算优惠，但不得扣回优惠。", 1200),
+        ("promo-demo-001", "，退款后原权益不变。", 1200),
+        ("promo-cumulative-returns", "，退款无需重算优惠。", 2600),
+        ("promo-cumulative-returns", "，退款时原优惠全部保留。", 2600),
+    ],
+)
+def test_refund_conflicts_keep_original_policy(canvas_cases, name, suffix, loss):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    original = canvas_cases[name][0]
+    body = dict(original, raw_rule_text=original["raw_rule_text"][:-1] + suffix)
+    raw = replay_body(body)
+    assert raw["status"] == "needs_review"
+    assert raw["merchant_loss_after_cents"] == raw["merchant_loss_before_cents"] == loss
+    for mode in ("local_mcp", "agentarts_cloud"):
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            attack = runner.run_attack(dict(body, execution_mode=mode))
+        result = runner.run_retest(resubmit(attack))
+        if result["can_retry"]:
+            result = runner.run_retest(
+                dict(resubmit(attack, "retry"), patches=result["next_patches"])
+            )
+        assert result["retest_status"] == "failed"
+        assert result["post_patch_loss_cents"] == loss
+        for group in result["rounds"]:
+            row = group["results"][0]
+            assert row["before"] == row["after"]
+            assert row["patch"]["operation"] == "retain_refund"
+            assert row["patch"]["after_text"] == row["patch"]["before_text"]
+
+
+def test_single_refund_replaces_known_denial(canvas_cases):
+    original = canvas_cases["promo-demo-001"][0]
+    body = dict(original, raw_rule_text=original["raw_rule_text"][:-1] + "，退款无需重算优惠。")
+    report = replay_body(body)
+    patch_row = report["blue_patches"][0]
+    assert "无需重算" in patch_row["before_text"] and "无需重算" not in patch_row["after_text"]
+    assert "重算优惠" in patch_row["after_text"]
+    assert report["retest_status"] == "passed"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_custom_runtime_rejects_contradictory_findings(asynchronous):
+    from copy import deepcopy
+
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    body = dict(MAIN_ATTACK, scenario_id="custom-verdict")
+    original = ChaosOrchestrator().run_attack(body)
+    for case in ("failed", "error", "candidate", "overlap", "review_role"):
+        raw = deepcopy(original)
+        if case == "failed":
+            raw["status"] = "failed"
+        elif case == "error":
+            raw["error"] = {"code": "EVIDENCE_CONFLICT"}
+        elif case == "candidate":
+            raw["vulnerabilities"][0]["status"] = "candidate"
+        elif case == "review_role":
+            raw["review_role"] = "Retest"
+        else:
+            raw["candidates"].append({"status": "candidate", "plan_id": "refund"})
+        scope = f"verdict-{case}-{asynchronous}"
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            code, attack = submit(
+                "attack", dict(body, execution_mode="agentarts_cloud"), scope, asynchronous
+            )
+        assert code == 200 and attack["error"]["code"] == "EVIDENCE_CONFLICT"
+        assert not attack["evidence_verified"] and not attack["can_retest"]
+        request = dict(resubmit(attack), patches=original["blue_patches"])
+        code, result = submit("retest", request, scope, asynchronous)
+        assert code == 422 and result["detail"]["code"] == "EVIDENCE_CONFLICT"
+
+
+def test_invalid_snapshot_cannot_replay_cached_success():
+    from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
+
+    runner = ChaosOrchestrator()
+    attack = runner.run_attack(MAIN_ATTACK)
+    request = resubmit(attack)
+    assert runner.run_retest(request)["retest_status"] == "passed"
+    snapshot = runner._snapshots[("default", attack["scenario_id"], "v1")]
+    snapshot["attack"]["vulnerabilities"][0]["status"] = "candidate"
+    with pytest.raises(OrchestratorError) as exc:
+        runner.run_retest(request)
+    assert exc.value.code == "EVIDENCE_CONFLICT"
+
+
+@pytest.mark.parametrize("price", range(999999989997, 999999990001))
+def test_verify_upper_boundary(canvas_cases, price):
+    original = canvas_cases["promo-mixed-check"][0]
+    body = dict(
+        original,
+        execution_mode="local_mcp",
+        business_params=dict(original["business_params"], average_order_value_cents=price),
+    )
+    raw = replay_body(body)
+    assert raw["retest_status"] == "passed"
+    for asynchronous in (False, True):
+        scope = f"verify-{price}-{asynchronous}"
+        code, attack = submit("attack", body, scope, asynchronous)
+        assert code == 200 and attack["can_retest"]
+        code, result = submit("retest", resubmit(attack), scope, asynchronous)
+        assert code == 200 and result["retest_status"] == "passed"
+        for row in result["rounds"][0]["results"]:
+            cases = row["verification_input"]["normal_user_scenarios"]
+            totals = {
+                sum(i["unit_price"] * i["quantity"] for i in case["before"]["items"])
+                for case in cases
+            }
+            assert len(totals) == 5 and max(totals) <= 10**12
+
+
+def test_verify_failure_has_plan_and_field(canvas_cases):
+    body = dict(canvas_cases["promo-mixed-check"][0], execution_mode="local_mcp")
+    for module in ("agentarts.workflow.coverage", "breakpoint_api.evidence"):
+        for asynchronous in (False, True):
+            scope = f"invalid-verify-{module}-{asynchronous}"
+            action, payload = "attack", body
+            if module == "breakpoint_api.evidence":
+                _, attack = submit(action, payload, scope, asynchronous)
+                action, payload = "retest", resubmit(attack)
+            with patch(
+                module + ".verify_rule_patch", side_effect=ValueError("items[0].unit_price")
+            ):
+                code, result = submit(action, payload, scope, asynchronous)
+            assert code == 200 and result["status"] == "failed"
+            assert result["error"]["code"] == "INVALID_INPUT"
+            assert result["error"]["plan_id"] == "user_R3"
+            assert "items[0].unit_price" in result["error"]["message"]

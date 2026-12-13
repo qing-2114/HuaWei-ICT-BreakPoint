@@ -1,88 +1,10 @@
 import json
-import re
 import threading
 from copy import deepcopy
 
+from breakpoint_api.evidence import verify_evidence_records
 from breakpoint_api.orchestrator import ChaosOrchestrator
 from breakpoint_api.presets import PRESETS
-from breakpoint_mcp.promo import simulate_promo_exploit
-
-RECALC_KEYS = (
-    "final_paid_cents",
-    "refund_cents",
-    "merchant_loss_cents",
-    "exploit_gain_cents",
-)
-
-
-def verify_evidence_records(vulnerabilities: list[dict]) -> dict:
-    total = len(vulnerabilities)
-    complete_count = 0
-    recalc_match_count = 0
-    failures = []
-    for index, vuln in enumerate(vulnerabilities):
-        plan_id = vuln.get("plan_id")
-        rule_id = vuln.get("rule_id")
-        steps = vuln.get("steps")
-        proof = vuln.get("proof")
-        label = plan_id if isinstance(plan_id, str) and plan_id else f"index:{index}"
-        missing = []
-        if not isinstance(plan_id, str) or not plan_id.strip():
-            missing.append("plan_id")
-        if not isinstance(rule_id, str) or not re.fullmatch(r"R\d+", rule_id):
-            missing.append("rule_id")
-        if (
-            not isinstance(steps, list)
-            or not steps
-            or not all(isinstance(s, str) and s.strip() for s in steps)
-        ):
-            missing.append("steps")
-        if not isinstance(proof, dict) or not proof.get("tool"):
-            missing.append("proof.tool")
-        if (
-            not isinstance(proof, dict)
-            or not isinstance(proof.get("input"), dict)
-            or not proof["input"]
-        ):
-            missing.append("proof.input")
-        if (
-            not isinstance(proof, dict)
-            or not isinstance(proof.get("output"), dict)
-            or not proof["output"]
-        ):
-            missing.append("proof.output")
-        if missing:
-            failures.append({"plan_id": label, "reason": "MISSING:" + ",".join(missing)})
-            continue
-        complete_count += 1
-        embedded = re.search(r"_(R\d+)(?:_|$)", plan_id)
-        if embedded and embedded.group(1) != rule_id:
-            failures.append({"plan_id": label, "reason": "RULE_ID_MISMATCH"})
-            continue
-        if proof["tool"] != "simulate_promo_exploit":
-            failures.append({"plan_id": label, "reason": "UNSUPPORTED_TOOL"})
-            continue
-        try:
-            recalculated = simulate_promo_exploit(proof["input"])
-        except Exception:
-            failures.append({"plan_id": label, "reason": "RECALC_ERROR"})
-            continue
-        output = proof["output"]
-        mismatched = [
-            key for key in RECALC_KEYS if key not in output or output[key] != recalculated[key]
-        ]
-        if mismatched:
-            failures.append({"plan_id": label, "reason": "RECALC_MISMATCH:" + ",".join(mismatched)})
-            continue
-        recalc_match_count += 1
-    return {
-        "total": total,
-        "complete_count": complete_count,
-        "recalc_match_count": recalc_match_count,
-        "completeness_rate": round(complete_count / total, 4) if total else None,
-        "recalc_match_rate": round(recalc_match_count / total, 4) if total else None,
-        "failures": failures,
-    }
 
 
 def _evaluate_once() -> dict:
@@ -124,6 +46,7 @@ def _evaluate_once() -> dict:
                 retest = runner.run_retest(
                     {
                         "scenario_id": attack["scenario_id"],
+                        "attack_snapshot_id": attack["attack_snapshot_id"],
                         "original_rule_version": attack["rule_version"],
                         "patches": [
                             {
@@ -140,7 +63,7 @@ def _evaluate_once() -> dict:
                 )
                 if retest["status"] == "completed" or not retest.get("can_retry"):
                     break
-                active_patches = retest["blue_patches"]
+                active_patches = retest["next_patches"]
             if retest["status"] == "completed" and retest["retest_status"] == "passed":
                 regression_passed += 1
             if isinstance(retest.get("ux_preservation_score"), (int, float)):

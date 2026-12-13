@@ -36,6 +36,15 @@ class EstimateFinancialExposureTests(unittest.TestCase):
             )
         )
 
+    def test_zero_basis_keeps_full_horizon_and_parameters(self):
+        result = estimate_financial_exposure(dict(self.payload, loss_per_order_cents=0))
+        points = result["hourly_series"]
+        assert len(points) == self.payload["time_horizon_hours"]
+        assert result["simulation_parameters"]["simulation_runs"] == self.payload["simulation_runs"]
+        assert all(
+            x["max_loss_cents"] == x["p95_loss_cents"] == x["p50_loss_cents"] == 0 for x in points
+        )
+
     def test_zero_budget_cap_zeros_exposure(self):
         payload = {**self.payload, "budget_cap_cents": 0}
         result = estimate_financial_exposure(payload)

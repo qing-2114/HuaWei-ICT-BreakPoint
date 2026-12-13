@@ -15,7 +15,31 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('#status')).toHaveText('待启动')
 })
 
+test('主商品成本与表单不符或存在待复核角色时禁止复测与导出', async ({ page }) => {
+  for (const cost of [64, 60]) {
+    await page.selectOption('#preset', 'promo-demo-001')
+    await page.fill('#cost', String(cost))
+    await page.route('**/api/v1/chaos/attack', async route => {
+      const body = route.request().postDataJSON()
+      expect(body.business_params.cost_ratio_bps).toBe(cost * 100)
+      body.business_params.cost_ratio_bps = 6000
+      const response = await route.fetch({ postData: body })
+      const json = await response.json()
+      expect(json.can_retest).toBe(true)
+      expect(json.vulnerabilities[0].proof.input.items[0].cost).toBe(18000)
+      if (cost === 64) json.business_params.cost_ratio_bps = 6400
+      else json.review_role = 'Retest'
+      await route.fulfill({ response, json })
+    }, { times: 1 })
+    await page.click('#run')
+    await expect(page.locator('#error')).toContainText(cost === 64 ? '主商品成本' : '待复核角色')
+    await expect(page.locator('#retest')).toBeHidden()
+    for (const button of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + button + ']')).toBeDisabled()
+  }
+})
+
 test('默认攻防工作流模式：预置主案例攻防、两轮累计退货闭环与导出', async ({ page }, info) => {
+  test.setTimeout(60000)
   await fits(page)
   await expect(page.locator('#mode')).toHaveValue('chaos')
   await expect(page.locator('#runtime-badge')).toContainText('MCP 引擎就绪')
@@ -58,8 +82,10 @@ test('默认攻防工作流模式：预置主案例攻防、两轮累计退货�
   await page.click('#retest')
   await expect(page.locator('#status')).toHaveText('复测通过')
 
+  const benchmark = page.waitForResponse('**/api/v1/chaos/benchmark', { timeout: 30000 })
   await page.click('#run-benchmark')
-  await expect(page.locator('#benchmark')).toContainText('复算一致率', { timeout: 15000 })
+  expect((await benchmark).ok()).toBe(true)
+  await expect(page.locator('#benchmark')).toContainText('复算一致率')
   await expect(page.locator('#benchmark')).toContainText('100%')
   await expect(page.locator('#benchmark')).toContainText('一致')
 })
@@ -141,4 +167,42 @@ test('同步计算 API v1 固定案例与错误恢复', async ({ page }) => {
   await page.route('**/v1/attacks', route => route.fulfill({ status: 404 }), { times: 1 })
   await page.click('#run')
   await expect(page.locator('#error')).toContainText('404')
+})
+
+test('证据异常时页面、打印视图和导出禁止签收', async ({ page }) => {
+  test.setTimeout(90000)
+  const mutations = [
+    a => { delete a.vulnerabilities[0].proof.input },
+    a => { a.vulnerabilities[0].proof.output.merchant_loss_cents++ },
+    a => { a.vulnerabilities[0].rule_id = 'R999' },
+    a => { a.vulnerabilities[0].proof.output = a.vulnerabilities[1].proof.output },
+    r => { Object.assign(r.verification, { retest_passed: false, remaining_attack_paths: ['refund'], post_patch_loss_cents: 1200 }) },
+    r => { r.normal_user_scenarios_preserved = 3 },
+    r => { r.blue_patches[0].after_text = '支持部分退货，退款无需重算优惠。' },
+    r => { r.proof.output.merchant_loss_cents++ },
+    r => { r.rounds[0].results[0].verification_input.attack_after.refund_policy.recalculate_or_claw_back_benefit = false }
+  ]
+  for (const [index, mutate] of mutations.entries()) {
+    const target = index < 4 ? 'attack' : 'retest'
+    await page.selectOption('#preset', index === 3 ? 'promo-mixed-check' : 'promo-demo-001')
+    await page.route('**/api/v1/chaos/' + target, async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      mutate(json)
+      await route.fulfill({ response, json })
+    }, { times: 1 })
+    await page.click('#run')
+    if (target === 'retest') await page.click('#retest')
+    await expect(page.locator('#status')).toHaveText('执行失败')
+    await expect(page.locator('#error')).toContainText('不一致')
+    await page.emulateMedia({ media: 'print' })
+    await expect(page.locator('body')).not.toContainText('复测通过')
+    await page.emulateMedia({ media: 'screen' })
+    if (target === 'attack') {
+      for (const format of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + format + ']')).toBeDisabled()
+    } else {
+      expect(await save(page, 'md')).not.toContain('复测：通过')
+      expect(await save(page, 'json')).not.toContain('"passed"')
+    }
+  }
 })

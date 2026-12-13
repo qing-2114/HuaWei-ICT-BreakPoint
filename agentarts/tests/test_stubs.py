@@ -148,7 +148,7 @@ class StubTests(unittest.TestCase):
         self.assertNotEqual(
             retry["blue_patches"][1]["after_text"], first["blue_patches"][1]["after_text"]
         )
-        self.assertEqual(retry["blue_patches"][1]["operation"], "reconcile_cumulative_refund")
+        self.assertEqual(retry["blue_patches"][1]["operation"], "recheck_single_refund")
         payload.update(retry_count=2)
         self.assertEqual(agent_stub("blue", payload)["blue_patches"], [])
 

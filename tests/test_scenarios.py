@@ -353,3 +353,77 @@ def test_mcp_server_streamable_http_and_invalid_transport():
         pytest.raises(ValueError, match="stdio or streamable-http"),
     ):
         run_mcp_server()
+
+
+@pytest.mark.parametrize(
+    "gross,rate,charged,reference", [(30003, 8800, 23235, 23234), (33333, 8750, 25520, 25521)]
+)
+def test_signed_final_rounding_and_independent_residual(gross, rate, charged, reference):
+    before = {
+        "currency": "CNY",
+        "items": [{"sku": "main", "quantity": 1, "unit_price": gross, "cost": 18000}],
+        "promotion_rules": [
+            {"rule_id": rid, "type": "member_rate", "rate_bps": rate} for rid in ("R1", "R2")
+        ],
+        "exploit_action": "boundary",
+        "state": {"enforced": False, "max_rounding_delta_cents": 0},
+    }
+    after = dict(before, state=dict(before["state"], enforced=True))
+    raw = simulate_promo_exploit(before)
+    fixed = simulate_promo_exploit(after)
+    assert raw["final_paid_cents"] == charged
+    assert raw["reference_paid_cents"] == fixed["final_paid_cents"] == reference
+    assert raw["rounding_delta_cents"] == charged - reference
+    assert raw["exploit_gain_cents"] == max(0, reference - charged)
+    assert raw["rule_violation"] and raw["rounding_exceeded"]
+    assert fixed["rounding_delta_cents"] == 0 and not fixed["rule_violation"]
+    allowed = simulate_promo_exploit(
+        dict(before, state=dict(before["state"], max_rounding_delta_cents=1))
+    )
+    assert not allowed["rounding_exceeded"] and not allowed["rule_violation"]
+    assert allowed["exploit_gain_cents"] == 0
+    args = {
+        "attack_before": before,
+        "attack_after": after,
+        "normal_user_scenarios": [{"before": before, "after": before}],
+    }
+    assert verify_rule_patch(args)["retest_passed"]
+    forged = dict(raw, rule_violation=False, rounding_exceeded=False, exploit_gain_cents=0)
+    with patch("breakpoint_mcp.promo.simulate_promo_exploit", side_effect=[raw, forged, raw, raw]):
+        result = verify_rule_patch(args)
+    assert not result["patch_effective"] and result["remaining_attack_paths"] == ["boundary"]
+
+
+@pytest.mark.parametrize("ratios", [[5000, 5000], [3333], [6000, 5000]])
+def test_ratio_batch_report(ratios):
+    payload = make_payload(
+        "满300减50；会员88折；直播券40元；支持多次退货。",
+        {"returns": {"sku": "filler", "ratios_bps": ratios, "enforced": False}},
+    )
+    payload["request"]["business_params"]["average_order_value_cents"] = 25000
+    report = run(payload)
+    if ratios == [5000, 5000]:
+        assert [x["quantity"] for x in report["simulations"][0]["result"]["ledger"]] == [2, 2]
+        assert report["retest_status"] == "passed"
+    else:
+        assert report["status"] == "failed" and report["error"]["code"] == "INVALID_INPUT"
+        assert report["error"]["plan_id"] == "returns_R4"
+        assert "ratios_bps" in report["error"]["message"]
+        assert not report.get("rounds")
+
+
+def test_boundary_probes_and_missing_history():
+    missing = run(make_payload("满300减50；每位用户限用一次。"))
+    assert missing["status"] == "needs_review"
+    assert any(c["missing_evidence_code"] == "USER_HISTORY" for c in missing["candidates"])
+    report = run(
+        make_payload("满300减50；优惠券40元；零实付边界。", {"boundary": {"enforced": False}})
+    )
+    probes = {x["plan_id"]: x["result"] for x in report["simulations"]}
+    assert [probes[f"boundary_R3_{n}"]["final_paid_cents"] for n in (29999, 30000, 30001)] == [
+        25999,
+        21000,
+        21001,
+    ]
+    assert probes["boundary_R3_4000"]["violation_reason"] == "UNSPECIFIED_BOUNDARY"
+    assert not report["vulnerabilities"]

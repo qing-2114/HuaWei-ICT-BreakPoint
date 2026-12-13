@@ -2,7 +2,7 @@ import re
 from decimal import Decimal
 
 from agentarts.agents.parser.guard import uncapped_budget, validate_parse
-from agentarts.agents.policy import plans_for, render_patch
+from agentarts.agents.policy import plans_for, refund_operation, render_patch
 from agentarts.contracts.validation import validate
 from agentarts.knowledge.search import normalize_cards
 from agentarts.scripts.safety_scan import sensitive
@@ -274,11 +274,12 @@ def _check_blue(payload, output, rules):
             "缺少前轮补丁或目标未对应残留路径",
         )
         for pid, patch in previous.items():
-            _check_patch(patch, targets[pid], rules, "recalculate_refund")
+            op = refund_operation(rules.values(), targets[pid]["rule_id"], False)
+            _check_patch(patch, targets[pid], rules, op)
     else:
         require(not previous and not remaining, "首轮不应有前次补丁或残留路径")
     for pid, patch in patches.items():
-        op = "reconcile_cumulative_refund" if pid in remaining else "recalculate_refund"
+        op = refund_operation(rules.values(), targets[pid]["rule_id"], pid in remaining)
         _check_patch(patch, targets[pid], rules, op)
 
 
