@@ -367,6 +367,15 @@ def test_mcp_http_jsonrpc_and_auth():
         )
         assert by_mcp.status_code == 200
         assert client.get("/runtimes/breakpoint/ping").json()["status"] == "healthy"
+        redir = client.get("/runtimes/breakpoint-web/invocations", follow_redirects=False)
+        assert redir.status_code == 307
+        assert redir.headers["location"] == "invocations/"
+        sub_presets = client.get("/runtimes/breakpoint-web/invocations/api/v1/chaos/presets")
+        assert sub_presets.status_code == 200
+        assert len(sub_presets.json()["presets"]) == 15
+        sub_health = client.get("/invocations/health")
+        assert sub_health.status_code == 200
+        assert sub_health.json()["status"] == "ok"
 
 
 def test_agentarts_client_unconfigured_sse_auth_and_secret_redaction():
