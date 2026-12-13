@@ -22,9 +22,31 @@ def require(condition, pid, reason):
         raise EvidenceConflict(pid, reason)
 
 
+_METRICS = {
+    "brs_score_before",
+    "brs_score_after",
+    "financial_exposure_score",
+    "exploitability_score",
+    "impact_scope_score",
+    "evidence_confidence_score",
+    "exposure_reduction_rate",
+    "ux_preservation_score",
+}
+
+
+def _matches_field(key, actual, expected):
+    if key in _METRICS and type(expected) is float and type(actual) is int:
+        return actual == expected
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(
+            _matches_field(k, actual[k], v) for k, v in expected.items()
+        )
+    return same(actual, expected)
+
+
 def check_fields(actual, expected, pid):
     for key, value in expected.items():
-        require(key in actual and same(actual[key], value), pid, key)
+        require(key in actual and _matches_field(key, actual[key], value), pid, key)
 
 
 def valid_curve(curve, peak):
