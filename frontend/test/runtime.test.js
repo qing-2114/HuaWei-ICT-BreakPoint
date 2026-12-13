@@ -181,11 +181,18 @@ test('报告保留来源、假设、证据、版本、状态和错误，零基�
   const cloudMd = markdown({
     mode: 'agentarts',
     input: sampleInput,
-    attack: { ...attack, source: 'AGENTARTS_CLOUD', candidates: [{ rule_id: 'R5', title: '限购缺失', severity: 'medium', status: 'candidate', precondition: '缺历史', steps: ['核验'] }] },
-    retest: { ...retest, exposure_reduction_bps: '10000' },
+    attack: {
+      ...attack,
+      source: 'AGENTARTS_CLOUD',
+      vulnerabilities: [{ ...attack.vulnerabilities[0], plan_id: 'user_R3', evidence_complete: false, proof: { tool: 'simulate_promo_exploit', input: null, output: { exploit_gain_cents: 100 } } }],
+      candidates: [{ rule_id: 'R5', title: '限购缺失', severity: 'medium', status: 'candidate', precondition: '缺历史', steps: ['核验'] }]
+    },
+    retest: { ...retest, retest_mode: 'cloud_verified_replay', exposure_reduction_bps: '10000' },
     error: ''
   })
   assert.ok(cloudMd.includes('AGENTARTS\\_CLOUD'))
   assert.ok(cloudMd.includes('10000'))
   assert.ok(cloudMd.includes('限购缺失'))
+  assert.ok(cloudMd.includes('缺少复算输入'))
+  assert.ok(cloudMd.includes('查看已完成复测'))
 })

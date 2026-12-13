@@ -1,34 +1,39 @@
 # BreakPoint 方案完成度验收与 AgentArts 部署说明
 
-## 1. 华为云 AgentArts 实机核验与 `v1.1.0` 发布记录（2026-12-13 · 西南-贵阳一）
+## 1. 华为云 AgentArts 实机核验与 `v1.2.0` 发布记录（2026-12-13 · 西南-贵阳一）
 
-在参赛账号（西南-贵阳一 `cn-southwest-2`）对「BreakPoint促销规则审计」（工作流 ID `5b4abd50-1182-4ad6-9bf6-a4b1f0f3008b`）完成全部 6 处核心 Python 节点的 18 项攻击模型升级、双案例实机试运行、`v1.1.0` 版本发布及网页应用更新：
+在参赛账号（西南-贵阳一 `cn-southwest-2`）对「BreakPoint促销规则审计」（工作流 ID `5b4abd50-1182-4ad6-9bf6-a4b1f0f3008b`）完成了 `v1.2.0` 升级：同步全部 10 处变更的 Python Code 节点与 3 处更新的 LLM 系统提示词，完成 3 组关键场景实机试运行、正式发布 `v1.2.0` 并更新网页应用渠道。
 
 1. **三套知识库状态**：`BreakPoint-A-攻击假设`、`BreakPoint-B-规则术语`、`BreakPoint-C-补丁模板` 均处于 `已启用` 状态。
-2. **线上画布 6 个核心节点已与仓库 `agentarts/cloud/code_nodes.py` 字节级同步**：
-   - `输入校验与规则拆分`（`node_guard`）、`候选计划与参数校验`（`node_plans`）、`SIM订单模拟`（`node_sim`）、`生成条款差异`（`node_patch`）、`VERIFY基准与两轮复测`（`node_verify`）、`终态校验与审计报告`（`node_report`）。
-3. **版本 `v1.1.0` 发布与网页渠道更新**：
-   - 版本号：**`v1.1.0`**（版本 ID **`1797104640175`**，发布时间 `2026-12-13 03:44:00`，版本说明：`升级支持全部18项促销攻击模型与两轮累计退货闭环`）。
-   - 网页渠道更新：`BreakPoint促销规则审计 -> 渠道管理 -> 分享渠道 -> 网页` 已更新至最新版本 **`1797104640175`**（分发时间 `2026-12-13 03:45:55`，每日限额 100 次调用，当前租户可用，链接 24 小时有效）。
+2. **线上画布节点与仓库 `agentarts/cloud/workflow.json` 字节级同步（23 节点 / 13 个 Python 摘要一致）**：
+   - 更新的 10 个 Python Code 节点：`node_guard`、`node_plans`、`node_sim`、`node_risk`、`node_verdict`、`node_scope`、`node_patch`、`node_verify`、`node_compare`、`node_report`。
+   - 更新的 3 个 LLM 系统提示词：`node_judge`（支持按序返回 `evidences` 中全部合格 `plan_id`）、`node_blue`（按 `{plan_id, rule_id}` 列表精确声明目标）、`node_retest`。
+3. **版本 `v1.2.0` 发布与网页渠道更新**：
+   - 最新正式版本：**`v1.2.0`**（版本 ID **`1797135978411`**，发布时间 `2026-12-13 12:26:18`，版本说明：`P0-01 multi-vuln closure, P0-02 evidence request, P1-01 boundary floor & ratios fix, P1-02 24h exposure curves`；历史版本 `v1.1.0` ID `1797104640175` 保留可溯源）。
+   - 网页渠道更新：`BreakPoint促销规则审计 -> 渠道管理 -> 分享渠道 -> 网页` 已更新并生效至最新版本 **`1797135978411`**（分发时间 `2026-12-13 12:27:02`）。
    - 网页入口：`https://SkBCNftV.studio.cn-southwest-2.chat.huaweicloud-agentarts.com/chatworkflow/SkBCNftV`
-4. **实机运行核验记录**：
-   - **`v1.0.0` 网页端主案例实跑**（`36.02s`）：`completed / passed`，单笔商家亏损 `1200 → 0` 分，模拟峰值 `8764800 → 0` 分，`UX = 0.8 (4/5)`，`BRS = 71.0`，五角色全部 `matched`，三库命中 `A: 5 / B: 5 / C: 5`。
-   - **`v1.1.0` 主案例回归试运行**（`46.28s`）：`completed / passed`，`v1 → v2`，`retry_count = 0`，单笔商家亏损 `1200 → 0` 分，套利收益 `3300 → 0` 分，模拟峰值 `8764800 → 0` 分，`UX = 0.8 (4/5)`，`BRS = 71.0`，五角色全部 `matched`。
-   - **`v1.1.0` 扩展 18 项攻击 · 两轮累计退货闭环试运行**（`promo-cloud-returns`，`50.64s`）：`completed / passed`，`v1 → v2`（`returns`，残留 `1400` 分）`→ v3`（`cumulative`，残留 `0` 分），`retry_count = 1`，单笔商家亏损 `2600 → 0` 分，套利收益 `5600 → 0` 分，模拟峰值 `14873600 → 0` 分，`UX = 0.8 (4/5)`，五角色全部 `matched`。
-5. **平台能力与自定义前端边界实机核实**：
+4. **华为云 `v1.2.0` 在线试运行实测记录**：
+   - **`promo-mixed-check`（P0-01 多漏洞联合闭环 · `46.10s`）**：`status = completed`、`retest_status = passed`、`error = null`；同时证实并闭环 2 个漏洞（`user_R3`、`stock_R4`），每条漏洞均含完整 `evidence.request`；生成 2 条补丁；输出完整 24 点前后逐小时模拟敞口曲线（`hourly_loss_curve_before`: `[1278800, ..., 24435200]`，`hourly_loss_curve_after`: 24 个 `0`）。
+   - **`promo-mixed-no-stock`（P0-01 删去库存状态对照 · `1.02min`）**：`status = needs_review`、`retest_status = not_run`、`error = {"code": "UNVERIFIED_RISK"}`；`vulnerabilities = ["user_R3"]`（含 `evidence.request`），`candidates = ["stock_R4"]`（`missing_evidence_code = "STOCK_STATE"`），24 点补丁前曲线完整，绝不伪造缺失库存证据。
+   - **主案例回归（`43.92s`）**：`status = completed`、`retest_status = passed`、`error = null`；漏洞 `refund` 含完整 `evidence.request`；24 点前后敞口曲线完整（`[458700, ..., 8764800]` → 24 个 `0`）。
+   - **历史 `v1.1.0` 两轮累计退货实测参考（`50.64s`）**：`promo-cloud-returns` 在线跑通 `v1 → v2 → v3` 两轮闭环（`retry_count = 1`，单笔亏损 `2600 → 0` 分，UX=`0.8 (4/5)`）。
+5. **平台能力与边界实机核实**：
    - **自定义 SPA 静态托管**：AgentArts 控制台无任意 Vite/SPA 静态网站托管入口，`渠道管理 -> 网页` 仅提供平台内置对话/表单式网页应用。
-   - **生产 API 路径与计费边界**：发布版本后的「部署智能体」弹窗需配置 MaaS API Key 且提示可能产生运行时及 LTS/AOM/APM 观测费用，本轮按零额外费用原则取消该付费实例部署，因此 `API详情 / 调用路径` 的生产 URL 留空、`观测` 页暂不产生生产调用链（符合控制台提示「观测数据仅在生产环境调用后上报」）。
-   - **智能体运行时（`托管与运行 -> 智能体运行时 -> 托管智能体`）**：支持基于 SWR 容器镜像（ARM / x86，控制台显示限时免费）托管自定义容器，入站协议支持 `HTTP / MCP`、认证 `IAM / OAuth 2.0 / API Key / 无认证` 及路由 `/runtimes/{runtime_name}/invocations`。
+   - **生产 API 路径与计费边界**：发布版本时取消勾选「将该版本同步部署至实例」，避免触发付费运行时及 LTS/AOM/APM 观测费用；因此生产 `调用路径` 留空、`观测` 页暂不产生生产调用链。
+   - **智能体运行时（`托管与运行 -> 智能体运行时 -> 托管智能体`）**：支持基于 SWR 容器镜像（ARM / x86）托管自定义 HTTP/MCP 容器及 `/runtimes/{runtime_name}/invocations` 路由。
 
-## 2. 方案任务闭环清单
+## 2. 方案任务与整改项闭环清单
+
+逐项 18 测试点详细矩阵见 [docs/acceptance_matrix_18.md](acceptance_matrix_18.md)。
 
 | 模块 | 核心交付 | 验收状态 |
 | --- | --- | --- |
-| 18 项攻击覆盖模型与云端画布同步 | `src/breakpoint_mcp/promo.py`、`scenarios.py`、`agentarts/workflow/coverage.py`、`agentarts/cloud/code_nodes.py`（全部 18 项攻击 × 正常/违规/缺失三态 + 两轮累计退货闭环） | 本地全量单测、23 节点回放及华为云 `v1.1.0` 双案例实跑通过 |
-| 确定性 MCP 工具与 Streamable HTTP | `src/breakpoint_mcp/server.py`（`stdio` + `streamable-http`）与 `src/breakpoint_api/mcp_http.py`（`POST /mcp` JSON-RPC 2.0 + Bearer 鉴权） | 已通过协议与鉴权自动化测试 |
-| 后端桥接、AgentArts 客户端与自定义运行时 | `src/breakpoint_api/main.py`、`orchestrator.py`、`agentarts_client.py`、`presets.py`、`benchmark.py`（`/api/v1/chaos/*`、异步任务、§7.2 评测基准、Studio `x-hw-agentarts-session-id` & SSE、`GET /ping`、`POST /invocations`） | 已通过 304 项 pytest 及实时 TCP/HTTP/SSE 闭环测试 |
-| 三栏攻防控制台前端 | `frontend/`（4 种执行通道、13 组预置攻防场景、五角色进度、漏洞/候选分列、MCP 轨迹、两轮补丁 Diff、24h 前后敞口曲线、§7.2 基准面板、MD/JSON/PDF 导出） | 已通过 ESLint 0 警告、Node 单测、Vite 构建及 1366/1920/390 三分辨率 Playwright E2E（12/12） |
-| 华为云 AgentArts `v1.1.0` 网页渠道 | 西南-贵阳一 `BreakPoint促销规则审计` `v1.1.0`（`1797104640175`）网页渠道 | 已发布并更新至最新版本，实机跑通主案例与两轮累计退货闭环 |
+| 18 项攻击覆盖模型与多漏洞联合闭环（P0-01 / P1-01） | `src/breakpoint_mcp/promo.py`、`scenarios.py`（含 `min_paid_cents`/`allow_negative_profit`/`max_rounding_delta_cents` 底线与独立 `rule_violation`）、`agentarts/workflow/coverage.py`（修复 `ratios_bps` `normal_pairs`）、`agentarts/cloud/code_nodes.py`（多漏洞 `d['proofs']` 联合取证/分计划修补/全量防回归复测） | 本地 309 项 pytest、240 项 AgentArts 校验、23 节点回放及华为云 `v1.2.0` 三案例实测通过 |
+| 证据完整率与确定性复算双指标（P0-02） | 云端与桥接层完整透传 `plan_id`/`rule_id`/`preconditions`/`steps`/`evidence.request`/`evidence.result`；`benchmark.py::verify_evidence_records` 主动重跑 `simulate_promo_exploit(proof.input)`；4 类篡改反测（缺输入、交换输出、1 分差、改 `rule_id`）全拦；旧版缺输入响应显式标注「缺少复算输入」 | 15 组预置基准双率 `100%`（17/17），反测全绿 |
+| 补丁 `plan_id` 绑定与真实复测防伪通过 | `orchestrator.py` 支持 `plan_id` 精确绑定与冲突拦截（`422 PATCH_CONFLICT`）；对无效补丁（如「仅记录日志，不扣回」）真实执行确定性复算并诚实失败；云端补丁未改标注「查看已完成复测」，修改后有输入则重算、缺输入返回 `PATCH_MODIFIED_REQUIRES_RERUN` | `tests/test_chaos_api.py` 全部通过 |
+| 24 小时逐小时模拟敞口前后曲线（P1-02） | 云端 `node_report` 与 `orchestrator.py` 输出并校验 24 点 `hourly_loss_curve_before` / `hourly_loss_curve_after`；缺失曲线显式提示不填 Mock | 本地、云端回放、华为云 `v1.2.0` 实测三端一致 |
+| 确定性 MCP 工具与 Streamable HTTP | `src/breakpoint_mcp/server.py`（`stdio` + `streamable-http`）与 `src/breakpoint_api/mcp_http.py`（`POST /mcp` JSON-RPC 2.0 + Bearer 鉴权） | 已通过协议与鉴权自动化测试（远端公网托管待后续接入 SWR） |
+| 三栏攻防控制台前端 | `frontend/`（4 种通道、15 组预置场景、补丁 `plan_id` 绑定、缺少复算输入告警徽章、查看已完成复测标识、24h 前后曲线、§7.2 证据完整率+复算一致率双指标面板、MD/JSON/PDF 导出） | 已通过 ESLint 0 警告、Node 单测、Vite 构建及 1366/1920/390 三分辨率 Playwright E2E（12/12） |
 | 代码零注释与严格规范门禁 | `pyproject.toml` 严格 Ruff、`frontend/eslint.config.js` `local/no-comments`、`tests/test_code_quality.py` 全仓零注释检查 | 0 注释、0 错误、0 警告 |
 
 ## 3. 容器化托管与本地启动
@@ -37,9 +42,9 @@
    ```bash
    uvicorn frontend.serve:app --host 127.0.0.1 --port 8080
    ```
-2. **构建容器镜像托管至 AgentArts「智能体运行时」（限时免费）**：
+2. **构建容器镜像托管至 AgentArts「智能体运行时」**：
    ```bash
-   docker buildx build --platform linux/arm64 -t swr.cn-southwest-2.myhuaweicloud.com/<namespace>/breakpoint:v1 --push .
+   docker buildx build --platform linux/arm64 -t swr.cn-southwest-2.myhuaweicloud.com/<namespace>/breakpoint:v1.2.0 --push .
    ```
    在 AgentArts `托管与运行 -> 智能体运行时 -> 托管智能体` 选择该镜像、端口 `8080`、入站协议 `HTTP` 或 `MCP` 即可托管。
-3. **连接已部署生产实例的 AgentArts 工作流**：在本地 `.env`（已 `.gitignore`，不入库）填入 `AGENTARTS_RUNTIME_URL`、`AGENTARTS_WORKFLOW_VERSION`、`AGENTARTS_API_KEY`，前端选择「华为云 AgentArts（后端桥接）」即可异步调用。
+3. **连接已部署生产实例的 AgentArts 工作流**：在本地 `.env`（已 `.gitignore`，不入库）填入 `AGENTARTS_RUNTIME_URL`、`AGENTARTS_WORKFLOW_VERSION=1797135978411`、`AGENTARTS_API_KEY`，前端选择「华为云 AgentArts（后端桥接）」即可异步调用。

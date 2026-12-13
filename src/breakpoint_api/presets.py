@@ -204,6 +204,43 @@ PRESETS = [
         "synthetic_state": None,
     },
     {
+        "id": "promo-boundary-floor",
+        "name": "边界底线 · 最低实付1元违规与修补",
+        "category": "边界值",
+        "description": "显式设置最低实付100分约束，区分允许补贴与违规零元单并闭环修补。",
+        "scenario_type": "ecommerce_promo",
+        "raw_rule_text": "满300减50；优惠券40元；禁止零元最低实付边界。",
+        "business_params": {
+            "average_order_value_cents": 30000,
+            "cost_ratio_bps": 6000,
+            "expected_orders": 10000,
+            "budget_cap_cents": 50000000,
+        },
+        "random_seed": 20261212,
+        "synthetic_state": {"boundary": {"min_paid_cents": 100, "enforced": False}},
+    },
+    {
+        "id": "promo-mixed-check",
+        "name": "多漏洞联合 · 限购与库存双漏同步闭环",
+        "category": "多漏洞联合",
+        "description": (
+            "同一规则同时命中单用户限购与库存预占双漏洞，按 plan_id 联合取证与联合复测。"
+        ),
+        "scenario_type": "ecommerce_promo",
+        "raw_rule_text": "满300减50；会员88折；每位用户限购5件；活动库存限量。",
+        "business_params": {
+            "average_order_value_cents": 30000,
+            "cost_ratio_bps": 6000,
+            "expected_orders": 10000,
+            "budget_cap_cents": 50000000,
+        },
+        "random_seed": 20261212,
+        "synthetic_state": {
+            "user": {"used": 1, "limit": 5, "window_days": 7, "enforced": False},
+            "stock": {"capacity": 3, "used": 2, "reserved": 1, "release": 0, "enforced": False},
+        },
+    },
+    {
         "id": "promo-cost-6400",
         "name": "失败分支 · 高成本6400bps达两轮上限",
         "category": "工作流控制",

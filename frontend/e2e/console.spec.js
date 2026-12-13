@@ -19,7 +19,7 @@ test('默认攻防工作流模式：预置主案例攻防、两轮累计退货�
   await fits(page)
   await expect(page.locator('#mode')).toHaveValue('chaos')
   await expect(page.locator('#runtime-badge')).toContainText('MCP 引擎就绪')
-  await expect(page.locator('#preset option')).toHaveCount(13)
+  await expect(page.locator('#preset option')).toHaveCount(15)
 
   await page.click('#run')
   await expect(page.locator('#status')).toHaveText('评估完成')
@@ -50,8 +50,17 @@ test('默认攻防工作流模式：预置主案例攻防、两轮累计退货�
   await expect(page.locator('#status')).toHaveText('复测通过')
   await expect(page.locator('#feed')).toContainText('v1 → v3')
 
+  await page.selectOption('#preset', 'promo-mixed-check')
+  await page.click('#run')
+  await expect(page.locator('#status')).toHaveText('评估完成')
+  await expect(page.locator('#feed')).toContainText('user_R3')
+  await expect(page.locator('#feed')).toContainText('stock_R4')
+  await page.click('#retest')
+  await expect(page.locator('#status')).toHaveText('复测通过')
+
   await page.click('#run-benchmark')
-  await expect(page.locator('#benchmark')).toContainText('100%', { timeout: 15000 })
+  await expect(page.locator('#benchmark')).toContainText('复算一致率', { timeout: 15000 })
+  await expect(page.locator('#benchmark')).toContainText('100%')
   await expect(page.locator('#benchmark')).toContainText('一致')
 })
 

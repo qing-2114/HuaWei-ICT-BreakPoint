@@ -1,16 +1,94 @@
 import json
+import re
 import threading
 from copy import deepcopy
 
 from breakpoint_api.orchestrator import ChaosOrchestrator
 from breakpoint_api.presets import PRESETS
+from breakpoint_mcp.promo import simulate_promo_exploit
+
+RECALC_KEYS = (
+    "final_paid_cents",
+    "refund_cents",
+    "merchant_loss_cents",
+    "exploit_gain_cents",
+)
+
+
+def verify_evidence_records(vulnerabilities: list[dict]) -> dict:
+    total = len(vulnerabilities)
+    complete_count = 0
+    recalc_match_count = 0
+    failures = []
+    for index, vuln in enumerate(vulnerabilities):
+        plan_id = vuln.get("plan_id")
+        rule_id = vuln.get("rule_id")
+        steps = vuln.get("steps")
+        proof = vuln.get("proof")
+        label = plan_id if isinstance(plan_id, str) and plan_id else f"index:{index}"
+        missing = []
+        if not isinstance(plan_id, str) or not plan_id.strip():
+            missing.append("plan_id")
+        if not isinstance(rule_id, str) or not re.fullmatch(r"R\d+", rule_id):
+            missing.append("rule_id")
+        if (
+            not isinstance(steps, list)
+            or not steps
+            or not all(isinstance(s, str) and s.strip() for s in steps)
+        ):
+            missing.append("steps")
+        if not isinstance(proof, dict) or not proof.get("tool"):
+            missing.append("proof.tool")
+        if (
+            not isinstance(proof, dict)
+            or not isinstance(proof.get("input"), dict)
+            or not proof["input"]
+        ):
+            missing.append("proof.input")
+        if (
+            not isinstance(proof, dict)
+            or not isinstance(proof.get("output"), dict)
+            or not proof["output"]
+        ):
+            missing.append("proof.output")
+        if missing:
+            failures.append({"plan_id": label, "reason": "MISSING:" + ",".join(missing)})
+            continue
+        complete_count += 1
+        embedded = re.search(r"_(R\d+)(?:_|$)", plan_id)
+        if embedded and embedded.group(1) != rule_id:
+            failures.append({"plan_id": label, "reason": "RULE_ID_MISMATCH"})
+            continue
+        if proof["tool"] != "simulate_promo_exploit":
+            failures.append({"plan_id": label, "reason": "UNSUPPORTED_TOOL"})
+            continue
+        try:
+            recalculated = simulate_promo_exploit(proof["input"])
+        except Exception:
+            failures.append({"plan_id": label, "reason": "RECALC_ERROR"})
+            continue
+        output = proof["output"]
+        mismatched = [
+            key for key in RECALC_KEYS if key not in output or output[key] != recalculated[key]
+        ]
+        if mismatched:
+            failures.append({"plan_id": label, "reason": "RECALC_MISMATCH:" + ",".join(mismatched)})
+            continue
+        recalc_match_count += 1
+    return {
+        "total": total,
+        "complete_count": complete_count,
+        "recalc_match_count": recalc_match_count,
+        "completeness_rate": round(complete_count / total, 4) if total else None,
+        "recalc_match_rate": round(recalc_match_count / total, 4) if total else None,
+        "failures": failures,
+    }
 
 
 def _evaluate_once() -> dict:
     runner = ChaosOrchestrator()
     cases = []
-    verified_total = 0
-    evidence_complete = 0
+    all_verified = []
     candidate_total = 0
     patchable_total = 0
     regression_passed = 0
@@ -32,12 +110,9 @@ def _evaluate_once() -> dict:
         attack = runner.run_attack(payload, caller_scope=scope)
         vulns = attack.get("vulnerabilities") or []
         cands = attack.get("candidates") or []
-        verified_total += len(vulns)
+        all_verified.extend(vulns)
         candidate_total += len(cands)
-        for v in vulns:
-            proof = v.get("proof") or {}
-            if v.get("rule_id") and v.get("steps") and proof.get("tool") and proof.get("output"):
-                evidence_complete += 1
+        case_ev = verify_evidence_records(vulns)
 
         retest = None
         rounds_used = 0
@@ -52,6 +127,7 @@ def _evaluate_once() -> dict:
                         "original_rule_version": attack["rule_version"],
                         "patches": [
                             {
+                                **({"plan_id": p["plan_id"]} if p.get("plan_id") else {}),
                                 "target_rule_id": p["target_rule_id"],
                                 "after_text": p["after_text"],
                             }
@@ -80,6 +156,8 @@ def _evaluate_once() -> dict:
                 "attack_status": attack["status"],
                 "verified_count": len(vulns),
                 "candidate_count": len(cands),
+                "evidence_complete_count": case_ev["complete_count"],
+                "evidence_recalc_match_count": case_ev["recalc_match_count"],
                 "retest_status": retest["retest_status"] if retest else "not_run",
                 "rounds_used": rounds_used,
                 "ux_preservation_score": retest["ux_preservation_score"] if retest else None,
@@ -92,15 +170,17 @@ def _evaluate_once() -> dict:
             }
         )
 
+    evidence_summary = verify_evidence_records(all_verified)
+    verified_total = evidence_summary["total"]
     total_findings = verified_total + candidate_total
     return {
         "engine": "breakpoint_mcp 0.1.0",
         "preset_count": len(PRESETS),
         "metrics": {
-            "evidence_completeness_rate": (
-                round(evidence_complete / verified_total, 4) if verified_total else None
-            ),
-            "evidence_complete_count": evidence_complete,
+            "evidence_completeness_rate": evidence_summary["completeness_rate"],
+            "evidence_complete_count": evidence_summary["complete_count"],
+            "evidence_recalc_match_rate": evidence_summary["recalc_match_rate"],
+            "evidence_recalc_match_count": evidence_summary["recalc_match_count"],
             "verified_total": verified_total,
             "reproduction_rate": (
                 round(verified_total / total_findings, 4) if total_findings else None

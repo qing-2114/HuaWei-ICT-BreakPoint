@@ -143,7 +143,11 @@ async function execute(action) {
       const retestBody = {
         scenario_id: state.attack.scenario_id,
         original_rule_version: state.attack.rule_version,
-        patches: activePatches.map(p => ({ target_rule_id: p.target_rule_id, after_text: p.after_text })),
+        patches: activePatches.map(p => ({
+          ...(p.plan_id ? { plan_id: p.plan_id } : {}),
+          target_rule_id: p.target_rule_id,
+          after_text: p.after_text
+        })),
         random_seed: state.attack.random_seed,
         idempotency_key: `${state.attack.scenario_id}-r${roundSeq}`
       }

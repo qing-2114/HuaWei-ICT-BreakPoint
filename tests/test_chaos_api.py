@@ -503,3 +503,230 @@ def test_live_http_agentarts_invokeruntime_sse_roundtrip():
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_p0_01_multi_vuln_plan_binding_conflict_and_ineffective_patch_rejection():
+    mixed_attack = client.post(
+        "/api/v1/chaos/attack",
+        json={
+            "scenario_id": "promo-mixed-check",
+            "scenario_type": "ecommerce_promo",
+            "raw_rule_text": "满300减50；会员88折；每位用户限购5件；活动库存限量。",
+            "business_params": MAIN_ATTACK["business_params"],
+            "random_seed": 20261212,
+            "synthetic_state": {
+                "user": {"used": 1, "limit": 5, "window_days": 7, "enforced": False},
+                "stock": {"capacity": 3, "used": 2, "reserved": 1, "release": 0, "enforced": False},
+            },
+        },
+        headers={"X-Caller-Scope": "mixed-scope"},
+    ).json()
+    assert mixed_attack["status"] == "completed"
+    assert [v["plan_id"] for v in mixed_attack["vulnerabilities"]] == ["user_R3", "stock_R4"]
+    assert all(v["evidence_complete"] for v in mixed_attack["vulnerabilities"])
+
+    conflict = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": "promo-mixed-check",
+            "original_rule_version": "v1",
+            "patches": [
+                {"target_rule_id": "R3", "after_text": "限购5件（核销前校验限额）"},
+                {"target_rule_id": "R3", "after_text": "限购5件（按账号原子计数校验）"},
+            ],
+            "random_seed": 20261212,
+        },
+        headers={"X-Caller-Scope": "mixed-scope"},
+    )
+    assert conflict.status_code == 422
+    assert conflict.json()["detail"]["code"] == "PATCH_CONFLICT"
+
+    ineffective = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": "promo-mixed-check",
+            "original_rule_version": "v1",
+            "patches": [
+                {
+                    "plan_id": "user_R3",
+                    "target_rule_id": "R3",
+                    "after_text": "每位用户限购5件（仅记录日志，不拦截）",
+                },
+                mixed_attack["blue_patches"][1],
+            ],
+            "random_seed": 20261212,
+            "idempotency_key": "mixed-ineff",
+        },
+        headers={"X-Caller-Scope": "mixed-scope"},
+    ).json()
+    assert ineffective["status"] == "needs_review"
+    assert ineffective["retest_status"] == "failed"
+    assert ineffective["patch_effective"] is False
+    assert ineffective["max_loss_after_cents"] > 0
+    assert [v["plan_id"] for v in ineffective["remaining_vulnerabilities"]] == ["user_R3"]
+
+    fixed = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": "promo-mixed-check",
+            "original_rule_version": "v1",
+            "patches": ineffective["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "mixed-fixed",
+        },
+        headers={"X-Caller-Scope": "mixed-scope"},
+    ).json()
+    assert fixed["status"] == "completed"
+    assert fixed["retest_status"] == "passed"
+    assert fixed["max_loss_after_cents"] == 0
+
+    client.post(
+        "/api/v1/chaos/attack",
+        json={**MAIN_ATTACK, "scenario_id": "promo-ineff-std"},
+        headers={"X-Caller-Scope": "ineff-std"},
+    )
+    std_bad = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": "promo-ineff-std",
+            "original_rule_version": "v1",
+            "patches": [
+                {
+                    "target_rule_id": "R4",
+                    "after_text": "支持部分退货（仅记录日志，不扣回也不重算优惠）",
+                }
+            ],
+            "random_seed": 20261212,
+            "idempotency_key": "std-bad",
+        },
+        headers={"X-Caller-Scope": "ineff-std"},
+    ).json()
+    assert std_bad["status"] == "needs_review"
+    assert std_bad["retest_status"] == "failed"
+    assert std_bad["patch_effective"] is False
+    assert std_bad["post_patch_loss_cents"] == 1200
+
+
+def test_p0_02_and_p1_02_cloud_evidence_curves_and_modified_patch_guard():
+    from agentarts.tests.test_cloud import SnapshotTests
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+    from breakpoint_mcp.promo import simulate_promo_exploit
+
+    SnapshotTests.setUpClass()
+    cloud_payload = SnapshotTests().replay(MAIN_ATTACK["raw_rule_text"])
+
+    def make_client(reply):
+        return httpx.Client(
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=reply))
+        )
+
+    env = {
+        "AGENTARTS_RUNTIME_URL": "https://agentarts.example.huaweicloud.com/v1/invocations",
+        "AGENTARTS_API_KEY": "cloud-test-token",
+    }
+    runner = ChaosOrchestrator()
+    with patch.dict(os.environ, env, clear=False), make_client(cloud_payload) as mock_http:
+        attack = runner.run_attack(
+            {**MAIN_ATTACK, "scenario_id": "cloud-v12", "execution_mode": "agentarts_cloud"},
+            caller_scope="cloud-ok",
+            cloud_client=mock_http,
+        )
+    assert attack["status"] == "completed"
+    assert len(attack["hourly_loss_curve_before"]) == 24
+    assert attack["hourly_loss_curve_before"][-1] == attack["max_loss_before_cents"]
+    v = attack["vulnerabilities"][0]
+    assert v["evidence_complete"] is True
+    assert simulate_promo_exploit(v["proof"]["input"]) == v["proof"]["output"]
+
+    replay = runner.run_retest(
+        {
+            "scenario_id": "cloud-v12",
+            "original_rule_version": "v1",
+            "patches": attack["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "cloud-replay",
+        },
+        caller_scope="cloud-ok",
+    )
+    assert replay["retest_mode"] == "cloud_verified_replay"
+    assert replay["retest_status"] == "passed"
+    assert len(replay["hourly_loss_curve_after"]) == 24
+    assert replay["hourly_loss_curve_after"][-1] == replay["max_loss_after_cents"]
+
+    edited_bad = runner.run_retest(
+        {
+            "scenario_id": "cloud-v12",
+            "original_rule_version": "v1",
+            "patches": [
+                {
+                    "plan_id": v["plan_id"],
+                    "target_rule_id": "R4",
+                    "after_text": "支持部分退货（仅记录日志，不扣回也不重算）",
+                }
+            ],
+            "random_seed": 20261212,
+            "idempotency_key": "cloud-edit-bad",
+        },
+        caller_scope="cloud-ok",
+    )
+    assert edited_bad["retest_mode"] == "local_reverified_after_edit"
+    assert edited_bad["status"] == "needs_review"
+    assert edited_bad["retest_status"] == "failed"
+    assert edited_bad["patch_effective"] is False
+
+    legacy_cloud = {
+        "scenario_id": "cloud-legacy",
+        "rule_version": "v1",
+        "patch_version": "v2",
+        "status": "completed",
+        "retest_status": "passed",
+        "vulnerabilities": [
+            {
+                "plan_id": "promo_main_partial_refund",
+                "rule_id": "R4",
+                "evidence": {
+                    "valid": True,
+                    "merchant_loss_cents": 1200,
+                    "exploit_gain_cents": 3300,
+                },
+            }
+        ],
+        "blue_patches": [
+            {
+                "plan_id": "promo_main_partial_refund",
+                "target_rule_id": "R4",
+                "before_text": "支持部分退货",
+                "after_text": "支持部分退货（按保留商品重算优惠）",
+            }
+        ],
+        "verification": {
+            "patch_effective": True,
+            "retest_passed": True,
+            "ux_preservation_score": 0.8,
+        },
+        "max_loss_before_cents": 8764800,
+        "max_loss_after_cents": 0,
+    }
+    with patch.dict(os.environ, env, clear=False), make_client(legacy_cloud) as mock_http:
+        legacy_attack = runner.run_attack(
+            {**MAIN_ATTACK, "scenario_id": "cloud-legacy", "execution_mode": "agentarts_cloud"},
+            caller_scope="cloud-legacy",
+            cloud_client=mock_http,
+        )
+    assert legacy_attack["vulnerabilities"][0]["evidence_complete"] is False
+    assert "缺少复算输入" in legacy_attack["vulnerabilities"][0]["evidence_gaps"]
+    assert legacy_attack["hourly_loss_curve_before"] is None
+
+    legacy_modified = runner.run_retest(
+        {
+            "scenario_id": "cloud-legacy",
+            "original_rule_version": "v1",
+            "patches": [{"target_rule_id": "R4", "after_text": "支持部分退货（仅记录日志）"}],
+            "random_seed": 20261212,
+            "idempotency_key": "legacy-mod",
+        },
+        caller_scope="cloud-legacy",
+    )
+    assert legacy_modified["status"] == "needs_review"
+    assert legacy_modified["retest_status"] == "failed"
+    assert legacy_modified["error"]["code"] == "PATCH_MODIFIED_REQUIRES_RERUN"
