@@ -10,7 +10,8 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from breakpoint_api.agentarts_client import runtime_status
+from breakpoint_api import mcp_verifier
+from breakpoint_api.agentarts_client import AgentArtsClientError, runtime_status
 from breakpoint_api.benchmark import run_benchmark
 from breakpoint_api.mcp_http import handle_mcp_request, verify_mcp_auth
 from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
@@ -152,10 +153,18 @@ def chaos_presets():
 
 @app.get("/api/v1/chaos/runtime/status")
 def chaos_runtime_status():
+    status = runtime_status()
+    status["independent_mcp"] = "disabled"
+    if mcp_verifier.configured():
+        try:
+            mcp_verifier.preflight()
+            status["independent_mcp"] = "configured"
+        except AgentArtsClientError:
+            status.update(configured=False, independent_mcp="invalid", mode="misconfigured")
     return {
         "release_version": VERSION,
         "local_mcp": {"ready": True, "engine": "breakpoint_mcp 0.1.0"},
-        "agentarts": runtime_status(),
+        "agentarts": status,
     }
 
 
@@ -188,13 +197,17 @@ def chaos_retest(payload: dict, x_caller_scope: str | None = Header(default=None
 
 @app.post("/api/v1/chaos/jobs/attack")
 def chaos_job_attack(payload: dict, x_caller_scope: str | None = Header(default=None)):
-    return orchestrator.submit_job("attack", payload, caller_scope=_caller(x_caller_scope))
+    return _submit_job("attack", payload, x_caller_scope)
 
 
 @app.post("/api/v1/chaos/jobs/retest")
 def chaos_job_retest(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    return _submit_job("retest", payload, x_caller_scope)
+
+
+def _submit_job(action, payload, x_caller_scope):
     try:
-        return orchestrator.submit_job("retest", payload, caller_scope=_caller(x_caller_scope))
+        return orchestrator.submit_job(action, payload, caller_scope=_caller(x_caller_scope))
     except OrchestratorError as error:
         raise HTTPException(
             status_code=error.status_code, detail={"code": error.code, "message": error.message}

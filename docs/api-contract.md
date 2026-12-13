@@ -111,3 +111,35 @@ Run `npm run check` from frontend to exercise the async browser flow. Its
 second server on loopback port 4190 uses synthetic votes, actual local node
 code and the HTTP MCP handler. The fixture is only for tests. Use the
 v1.5.1 release checkout when checking archived v1.5.1 static asset digests.
+
+## Async workflow reliability
+
+The runtime status field `agentarts.independent_mcp` reports `disabled`,
+`configured` or `invalid`. This reflects local configuration only. Before
+submitting a cloud assessment the console reads the current status from
+the selected backend. An incomplete verifier configuration prevents submission.
+The console expects a matching bridge version that reports this field.
+
+Each accepted async POST returns `job_id` (job- followed by 12 lowercase hex
+digits), `action` and `job_status=queued`. Every poll must match both identifiers.
+Only completed jobs carry results. Only failed jobs carry task errors. The
+browser retries a failed status GET up to twice in succession on a transport
+interruption or HTTP 502, 503 or 504. It never retries a POST automatically.
+A lost submission response can still mean the service accepted the request.
+
+The single-process demo allows four concurrent async jobs. Excess submissions
+receive HTTP 429 before snapshot replacement. It retains up to 256 jobs and
+128 scenario snapshots, removing the oldest completed jobs or idle snapshots
+when full. Records are eligible for cleanup on subsequent requests 30 minutes
+after completion or the last successful assessment or retest. Active jobs and
+pending retests are excluded from capacity and time eviction. Idempotency
+records expire with their snapshot. Clients must retain the snapshot ID and
+caller scope. An expired record returns HTTP 404. A replacement invalidates
+the previous ID. Do not distribute this in-memory session across replicas.
+
+The workflow reader accepts at most 4 MiB of decoded response data. It checks
+elapsed time between chunks and at EOF, in addition to the HTTP inactivity
+timeout. A workflow that has started needs a terminal event. Message-only
+Studio streams still support structured content without workflow events.
+Timeouts, malformed data and platform errors stop processing. A successfully
+delivered business failure retains its original outcome.

@@ -278,3 +278,56 @@ test('回环工作流经实际 MCP 服务复算并导出，整组回执缺失时
   await expect(page.locator('#retest')).toBeHidden()
   for (const button of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + button + ']')).toBeDisabled()
 })
+
+test('断网后只重查原任务，移除独立复算声明和全部回执仍阻断', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4190/')
+  await page.selectOption('#mode', 'agentarts')
+  await expect(page.locator('#runtime-badge')).toContainText('独立 MCP 已配置')
+  await page.selectOption('#preset', 'promo-demo-001')
+  const submissions = []
+  const reads = new Set()
+  let disconnected = false
+  await page.route('**/api/v1/chaos/jobs/*', async route => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      submissions.push(request.url())
+      return route.continue()
+    }
+    reads.add(request.url())
+    if (!disconnected) {
+      disconnected = true
+      return route.abort('connectionreset')
+    }
+    const response = await route.fetch()
+    const json = await response.json()
+    if (submissions.length > 1 && json.result) {
+      delete json.result.independent_mcp
+      delete json.result.mcp_verification
+    }
+    await route.fulfill({ response, json })
+  })
+  await page.click('#run')
+  await expect(page.locator('#status')).toContainText('重新查询原任务')
+  await expect(page.locator('#status')).toHaveText('评估完成')
+  expect(submissions).toHaveLength(1)
+  expect(reads.size).toBe(1)
+  await page.click('#run')
+  await expect(page.locator('#error')).toContainText('独立复算来源')
+  await expect(page.locator('#retest')).toBeHidden()
+  await expect(page.locator('[data-format=json]')).toBeDisabled()
+})
+
+test('工作流配置变更时重新检查，不沿用旧状态启动云任务', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4190/')
+  await page.selectOption('#mode', 'agentarts')
+  await expect(page.locator('#runtime-badge')).toContainText('独立 MCP 已配置')
+  const posts = []
+  page.on('request', request => { if (request.method() === 'POST') posts.push(request.url()) })
+  await page.route('**/api/v1/chaos/runtime/status', route => route.fulfill({
+    json: { agentarts: { configured: false, independent_mcp: 'invalid' } }
+  }))
+  await page.click('#run')
+  await expect(page.locator('#error')).toContainText('未提交任务')
+  expect(posts).toHaveLength(0)
+  await expect(page.locator('#retest')).toBeHidden()
+})

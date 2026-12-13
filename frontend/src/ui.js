@@ -4,7 +4,7 @@ import { apiSections, refundLines, scores } from './report.js'
 
 const el = id => document.getElementById(id)
 const all = query => document.querySelectorAll(query)
-const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const badge = (label, tone = '') => `<span class="badge ${tone}">${escape(label)}</span>`
 const percent = x => Number.isFinite(x) ? `${+(x * 100).toFixed(2)}%` : 'N/A'
 const money = x => Number.isSafeInteger(x) ? `¥${(x / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : 'N/A'
@@ -21,6 +21,7 @@ export function bind({ load, run, retest, reset, download, selectPreset, refresh
     reset()
     refreshRuntime()
   }
+  el('base').onchange = refreshRuntime
   el('preset').onchange = event => selectPreset(event.target.value)
   el('sandbox').oninput = event => {
     if (event.target.id === 'preset') return
@@ -224,8 +225,12 @@ export function renderRuntimeBadge(mode, runtimeInfo) {
     return
   }
   if (mode === 'agentarts') {
-    if (runtimeInfo.agentarts?.configured) {
+    if (runtimeInfo.agentarts?.independent_mcp === 'invalid') {
+      node.textContent = 'AgentArts 独立复算配置不完整'
+      node.className = 'badge high'
+    } else if (runtimeInfo.agentarts?.configured) {
       node.textContent = `AgentArts 已配置 (${runtimeInfo.agentarts.endpoint_host})`
+      if (runtimeInfo.agentarts.independent_mcp === 'configured') node.textContent += ' · 独立 MCP 已配置'
       node.className = 'badge good'
     } else {
       node.textContent = 'AgentArts 凭证未配置（仅服务端管理）'
