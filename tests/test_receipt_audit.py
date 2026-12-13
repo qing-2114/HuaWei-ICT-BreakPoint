@@ -79,3 +79,19 @@ def test_archive_mismatch_stops_before_parsing(tmp_path):
     (tmp_path / "v1.5.1-三栏主案例.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="主案例"):
         audit.verify_files(tmp_path, tmp_path)
+
+
+def test_repeated_receipt_cannot_replace_first():
+    key = "01+04"
+    workflow = {"saved": "2026-12-13T09:00:00Z", "published": "2026-12-13T10:00:00Z"}
+    trials = {
+        key + "+" * i: {
+            "started_at": f"2026-12-13T09:0{i}:01Z",
+            "recorded": f"2026-12-13T09:0{i}:59Z",
+        }
+        for i in range(3)
+    }
+    assert list(audit.ordered_trials(trials, workflow, key)) == list(trials.values())
+    trials[key] = trials[key + "+"]
+    with pytest.raises(ValueError, match="trial_time"):
+        list(audit.ordered_trials(trials, workflow, key))

@@ -84,7 +84,11 @@ def summary(out):
 def replay(runner, key):
     case = CASES[key]
     out = runner.replay(json.dumps(case["query"], ensure_ascii=False))
-    compare(summary(out), case["summary"], key)
+    target = case["summary"]
+    compare(summary(out), target, key)
+    expected_status = "needs_review" if target.get("retest") == "failed" else target["status"]
+    compare(out["status"], expected_status, key + ".status")
+    compare(out["retest_status"], target.get("retest", "not_run"), key + ".retest_status")
     return out
 
 
@@ -165,6 +169,18 @@ def tool_inputs(main):
     return inputs
 
 
+def ordered_trials(trials, workflow, key):
+    previous = datetime.fromisoformat(workflow["saved"])
+    published = datetime.fromisoformat(workflow["published"])
+    for n in range(CASES[key]["reruns"] + 1):
+        trial = trials[key + "+" * n]
+        start = datetime.fromisoformat(trial["started_at"])
+        end = datetime.fromisoformat(trial["recorded"])
+        require(previous <= start < end <= published, key + ".trial_time")
+        previous = end
+        yield trial
+
+
 def audit(trials, evidence):
     require(evidence["release"] == VERSION == evidence["version"]["release"], "release")
     require(evidence["image"] == f"breakpoint:v{VERSION}", "image")
@@ -196,19 +212,7 @@ def audit(trials, evidence):
         ]
         compare(local["replay_bridge"], {**case["summary"], "canvas": terminal}, key + ".replay")
         check_console(key, expected, evidence)
-        previous = datetime.fromisoformat(evidence["workflow"]["saved"])
-        for n in range(case["reruns"] + 1):
-            trial = trials[key + "+" * n]
-            start = datetime.fromisoformat(trial["started_at"])
-            end = datetime.fromisoformat(trial["recorded"])
-            require(
-                previous
-                <= start
-                < end
-                <= datetime.fromisoformat(evidence["workflow"]["published"]),
-                key + ".trial_time",
-            )
-            previous = end
+        for n, trial in enumerate(ordered_trials(trials, evidence["workflow"], key)):
             check_trial(trial, key, expected, runner)
             counts["reruns" if n else "first"] += 1
         counts[(expected["error"] or {}).get("code", "passed")] += 1

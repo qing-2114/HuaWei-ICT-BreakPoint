@@ -35,3 +35,5 @@ python -m tools.receipt_audit ../BreakPoint-验收
 本地验证通过。pytest 501 项（含新增 44 项），Starlette 测试客户端有一条弃用警告。Ruff 检查、格式、编译、前端 ESLint、12 项 Node 测试、构建、24 项 Playwright 及归档复算均通过。下一步检查 PR 差异与远端 CI，合并后复核版本及部署输入。
 
 GitHub 拒绝工作流文件写入，当前 OAuth 凭证没有 workflow 权限。保留原 CI，pytest 自动发现新增测试，tools 下的 Ruff 和编译检查在本地运行。仓库提交钩子未设执行位，改为显式执行校验。
+
+PR #24 自审发现，公开矩阵中攻击阶段完成与复测终态应独立断言。已补齐所有样例的画布 status 和 retest_status，增加用复跑替换首跑的反测。专项 45 项和六份原件复验通过。未改动任何发布输入。
