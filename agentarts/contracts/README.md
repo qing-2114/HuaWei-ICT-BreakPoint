@@ -1,6 +1,6 @@
 # AgentArts 本地集成契约 v2
 
-[v1.5.1 审查](../../docs/review_v1.5.1.md) · 此处为角色契约。在线服务的版本字段、评分口径和通道行为见[接口说明](../../docs/api-contract.md)。
+[v1.5.2 审查](../../docs/review_v1.5.2.md) · 此处为角色契约。在线服务的版本字段、评分口径和通道行为见[接口说明](../../docs/api-contract.md)。
 
 [中央 Schema](breakpoint.schema.json)采用 Draft 2020-12，默认根为 `workflow_input`。其他入口通过 `#/$defs/<名称>` 选择。对象拒绝未声明的字段，必填项按各定义的 `required` 和条件分支执行。[标准库校验器](validation.py)只支持项目所用的关键字，遇到重复键、非有限数、有精度损失的浮点字面量、布尔或小数冒充整数、标识符尾换行时拒绝。使用 `loads` 解析单个完整 JSON 文档，不自动剥离 Markdown。
 

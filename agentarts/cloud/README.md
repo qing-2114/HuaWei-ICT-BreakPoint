@@ -1,6 +1,12 @@
 # BreakPoint 促销规则审计 · 画布同步说明
 
-## v1.5.1 · 2026-12-13
+## v1.5.2 生产图与调用边界
+
+工作流于 2026 年 12 月 13 日 20:32:38 发布。23 节点、22 条串行边，13 份 Python 摘要通过校验。五个模型角色绑定同一个 deepseek-flash 服务。术语 B v1.1、假设 A v1.0、模板 C v1.0 各绑定独立资源。node_report 为 10142 字节。云端调用已记录 5 组结果，桥接按相同请求标识关联 35 笔独立 MCP 调用。临时部署和供应商鉴权已清理。详见[生产记录](../../docs/review_v1.5.2.md)。
+
+从仓库根目录执行 `python agentarts/cloud/snapshot.py --check-export "$PRIVATE_WORKFLOW_JSONL"`。再用 `python -c 'import sys,pathlib; from tools.knowledge_audit import check_candidate; print(check_candidate(pathlib.Path(sys.argv[1])))' "$PRIVATE_WORKFLOW_JSONL"` 验证三库、五角色与共享服务。原始文件保留在私有位置。下文保留历次发布差异，旧模型和旧评分仅适用于对应版本。
+
+## 历史 v1.5.1 · 2026-12-13
 
 工作流与两项服务统一版本。回导校验 23 个节点业务字段和 13 个 Python 摘要，不覆盖资源绑定。发布前同配置首跑 37/37、复跑 6/6。[矩阵](../../docs/acceptance_matrix_18.md)记录裁决和时间。生产入口尚未部署。
 
@@ -81,6 +87,6 @@ python3 -B agentarts/cloud/snapshot.py --check-export "$PRIVATE_WORKFLOW_JSONL"
 ```
 
 - [配置清单](workflow.json)按串行执行顺序记录 23 个节点，相邻项相连，共 22 条边。inputs 各值依次为来源节点、字段、类型，outputs 各项为字段、类型、是否必填。settings 保存模型提示词、采样参数、检索参数、结束模板或代码摘要。清单仅供对照，不能直接导入。
-- 复建时在同区域新建任务型工作流，按清单顺序添加、连线和绑定变量。模型使用 GLM 5.2-ArkTS-SPARK，三个检索节点 terms、ideas、templates 分别手动绑定 KB-B、A、C 的 v1.0 资源。混合检索 Top 5，阈值 0。对每个 Code 节点用 `--show node_名称` 取出完整代码。资源权限、布局和实际绑定需在账号内另行核对。
+- 复建时在同区域新建任务型工作流，按清单顺序添加、连线和绑定变量。v1.0.0 历史模型使用 GLM 5.2-ArkTS-SPARK，三个检索节点 terms、ideas、templates 分别手动绑定 KB-B、A、C 的 v1.0 资源。混合检索 Top 5，阈值 0。对每个 Code 节点用 `--show node_名称` 取出完整代码。资源权限、布局和实际绑定需在账号内另行核对。
 - [重建器](code_nodes.py)从本仓库源码提取片段并适配沙箱。默认命令比对 13 个 SHA-256，源码或样例漂移时停止。升级应单独审阅差异、复跑画布并更新版本证据。导出检查只读取 JSONL 最后一行的 dsl 并比对白名单字段，忽略租户、模型和知识库资源标识及授权信息，不执行导出文件里的代码。禁止将原始导出提交到仓库。
 - [本地测试](../tests/test_cloud.py)执行摘要匹配的仓库代码，用模拟投票和空检索覆盖 25 个基准输入、冲突、拒绝和残留亏损。模型与召回质量需在控制台另测。回放报告沿用节点原始来源字段，不可单凭该字段认定实际运行环境。

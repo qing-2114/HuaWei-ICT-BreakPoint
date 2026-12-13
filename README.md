@@ -1,5 +1,7 @@
 # BreakPoint · 商业规则混沌免疫场
 
+**v1.5.2 交付**　[验收总表](docs/delivery_v152.md) · [方案与架构](docs/BreakPoint_商业规则混沌免疫场_方案说明.md) · [独立模型复核与真实语料](docs/model_review.md)。公网指挥台容器已完成 24 次定点采样，部署状态与历史联调分开记录。
+
 BreakPoint is a deterministic multi-agent promotion-rule attack, patch-generation, and bounded-retest verification system designed for Huawei Cloud AgentArts.
 
 BreakPoint 是面向华为云 AgentArts 的电商促销规则多 Agent 攻防验证系统，实现「结构化解析 → 18 项策略对抗攻击 → 确定性 MCP 算账与敞口模拟 → 风险裁决与 BRS 评分 → 最小补丁 Diff → 两轮有界回归复测（含正常用户 UX Preservation Score ≥ 0.80）」完整闭环。

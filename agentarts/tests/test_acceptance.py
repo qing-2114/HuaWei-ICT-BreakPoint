@@ -136,8 +136,8 @@ class AcceptanceTests(unittest.TestCase):
                 "python3 agentarts/precheck/check.py",
                 "红线自查",
                 "已本地自动化验证",
-                "待控制台实测",
-                "待与清联调",
+                "本阶段未覆盖的控制台测试",
+                "本阶段未覆盖的后端联调",
             ):
                 self.assertIn(phrase, report)
             if n == 4:

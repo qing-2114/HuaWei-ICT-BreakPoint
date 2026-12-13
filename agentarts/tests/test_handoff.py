@@ -48,15 +48,19 @@ class HandoffTests(unittest.TestCase):
                 self.assertIn(name, GUIDE)
                 validate(name, examples[name])
 
-    def test_cloud_checks_are_pending(self):
-        pending = GUIDE.split("## Roxy 的发布核验单")[1].split("## 给清的联调包")[0]
-        self.assertIn("待控制台实测", pending)
-        self.assertNotIn("- [x]", pending.lower())
-        self.assertGreaterEqual(pending.count("- [ ]"), 8)
+    def test_cloud_checks_match_receipts(self):
+        checks = GUIDE.split("## Roxy 的发布核验单")[1].split("## 给清的联调包")[0]
+        archive = loads((ROOT.parent / "tools/receipts_v152.json").read_text(encoding="utf-8"))
+        count = sum(len(row["receipts"]) for row in archive.values())
+        graph = read("cloud/workflow.json")
+        self.assertIn(f"{len(graph)} 个节点", checks)
+        self.assertIn(f"{count} 条回执", checks)
+        self.assertIn("撤销临时生产部署", checks)
+        self.assertIn("- [ ] 第二台设备", checks)
+        self.assertEqual(checks.count("- [x]"), 7)
         for marker in (
             "已配置",
             "已本地自动化验证",
-            "待与清联调",
             "预检工作流仍为开发中、未提交",
             "三库独立命中测试",
             "不替代顺的自研控制台",
