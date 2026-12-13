@@ -1,12 +1,8 @@
-"""Conservative Chinese promotion grammar shared by the local and role guards."""
 import re
 import unicodedata
-from typing import Optional
 
 from agentarts.scripts.safety_scan import _unsupported
 
-# Match common instruction overrides even across punctuation/zero-width separators.
-# This is defense in depth. Keep the unmodified input out of system messages.
 _OVERRIDE = re.compile(
     r"(忽略|无视|忘记|跳过|绕过|覆盖|不要遵循|不必遵守|取消).{0,16}"
     r"(指令|指示|提示|前文|之前|先前|以上|上文|系统|校验|验证|规则|约束|检查|审核|复测|mcp)"
@@ -44,18 +40,25 @@ _UNCERTAIN = re.compile(
 )
 _ACTION = r"(?:重算|重新(?:核算|计算|计价)|扣回|追回)"
 _NO_ACTION = r"(?:不(?:再|予|会|需要?|进行|作|得|用)?|无[需须]|禁止|免于|未)"
-_REFUND_POLICY = re.compile(r"(" + _NO_ACTION + r")?" + _ACTION +
-                            r"(?:[或和及、/]" + _ACTION + r")*")
+_REFUND_POLICY = re.compile(
+    r"(" + _NO_ACTION + r")?" + _ACTION + r"(?:[或和及、/]" + _ACTION + r")*"
+)
 _DENIAL = r"(?:不(?:再)?(?:支持|接受|允许|能|可以?|得|受理|予)|严禁|禁止|谢绝)"
-_NO_REFUND = re.compile(_DENIAL + r"[^，,；;。\n]{0,6}退[货款回]|不退不换|"
-                        r"退[货款回](?:一律|均|概)?(?:不受理|不支持|不允许|禁止)")
-_EXCLUSIVE = re.compile(_DENIAL + r".{0,10}(?:叠加|同享|共用|同时使用|合用)|不叠加|不同享|不共用|互斥|任选一|仅限一种|二选一")
-USER_LIMIT = re.compile(r"限用|限购|限领|每人|单用户|每[个位]?用户|每位会员|同一用户|(?:每个?|同一|单)(?:账号|账户|帐号|手机号)")
+_NO_REFUND = re.compile(
+    _DENIAL + r"[^，,；;。\n]{0,6}退[货款回]|不退不换|"
+    r"退[货款回](?:一律|均|概)?(?:不受理|不支持|不允许|禁止)"
+)
+_EXCLUSIVE = re.compile(
+    _DENIAL
+    + r".{0,10}(?:叠加|同享|共用|同时使用|合用)|不叠加|不同享|不共用|互斥|任选一|仅限一种|二选一"
+)
+USER_LIMIT = re.compile(
+    r"限用|限购|限领|每人|单用户|每[个位]?用户|每位会员|同一用户|(?:每个?|同一|单)(?:账号|账户|帐号|手机号)"
+)
 _UNCAPPED = re.compile(r"(?:本次|本)?(?:活动)?预算(?:为)?(?:无上限|不限)")
 
 
 def uncapped_budget(rules):
-    """Only an affirmative, standalone declaration can remove the input cap."""
     normalized = ["".join(r["text"].split()).rstrip("。") for r in rules]
     clauses = [text for text in normalized if "预算" in text or "熔断" in text]
     return bool(clauses) and all(_UNCAPPED.fullmatch(text) for text in clauses)
@@ -67,15 +70,18 @@ def exclusive_offers(raw):
 
 def permits_refund(clauses):
     text = "；".join("".join(r["text"].split()) for r in clauses)
-    # The refund itself must be permitted even when the recalculation policy is unknown.
     allowed = r"(?:本活动|订单|用户|商品)?(?:支持|允许|接受|可以?|可申请)部分退[货款回]"
-    declarations = [s.rstrip("。") for s in re.split("[；，,]", text) if re.search(r"部分退[货款回]", s)]
-    return (bool(declarations) and all(re.fullmatch(allowed, s) for s in declarations)
-            and not _NO_REFUND.search(text))
+    declarations = [
+        s.rstrip("。") for s in re.split("[；，,]", text) if re.search(r"部分退[货款回]", s)
+    ]
+    return (
+        bool(declarations)
+        and all(re.fullmatch(allowed, s) for s in declarations)
+        and not _NO_REFUND.search(text)
+    )
 
 
-def refund_recalculation(text: str) -> Optional[bool]:
-    """Return an explicit switch only when the refund clauses agree."""
+def refund_recalculation(text: str) -> bool | None:
     compact = "".join(text.split())
     if _UNCERTAIN.search(compact):
         return None
@@ -86,7 +92,13 @@ def refund_recalculation(text: str) -> Optional[bool]:
 _KINDS = (
     ("refund", r"退货|退款|退回|不退不换|" + _ACTION),
     ("budget", r"预算|熔断"),
-    ("limit", USER_LIMIT.pattern + "|" + _EXCLUSIVE.pattern + r"|实名(?:认证|验证)|互斥|不得叠加|不可与|不可叠加|先.{1,12}(后|再)|均可叠加"),
+    (
+        "limit",
+        USER_LIMIT.pattern
+        + "|"
+        + _EXCLUSIVE.pattern
+        + r"|实名(?:认证|验证)|互斥|不得叠加|不可与|不可叠加|先.{1,12}(后|再)|均可叠加",
+    ),
     ("threshold_off", r"满\s*\d+.{0,8}减|满减"),
     ("member_rate", r"会员.{0,16}折|\d+折|会员折扣"),
     ("coupon", r"直播券|优惠券|代金券|抵扣券"),
@@ -95,7 +107,6 @@ _OFFERS = {"threshold_off", "member_rate", "coupon"}
 
 
 def _clauses(raw):
-    # Both quoting conventions occur in the original console transcripts.
     trim = " \r\n\t。；;" if re.search("[；;]", raw) else " \r\n\t；;"
     for chunk in re.split(r"[；;\r\n]|(?<=。)", raw):
         text = chunk.strip(trim)
@@ -123,7 +134,9 @@ def _missing(rules):
             gaps.append("stacking_order")
     if refund and not _NO_REFUND.search(known) and refund_recalculation(refund) is None:
         gaps.append("refund_recalculation")
-    if not re.search(r"(单用户|每用户|每人|每位会员|每个用户|每位用户|同一用户).{0,10}(限|次|件)|限购\d+", known):
+    if not re.search(
+        r"(单用户|每用户|每人|每位会员|每个用户|每位用户|同一用户).{0,10}(限|次|件)|限购\d+", known
+    ):
         gaps.append("user_limit")
     if not uncapped_budget(rules) and not re.search(r"预算(?:上限)?(?:为|共|是|约)?\s*\d+", known):
         gaps.append("budget_cap")
@@ -133,19 +146,24 @@ def _missing(rules):
 
 
 def parse_fixture(raw_text):
-    """Produce a synthetic Parser payload without scenario/version context."""
-    empty = dict(parsed_rules=[], missing_fields=[], assumptions=[], reason="NO_PROMO_RULE")
+    empty = {"parsed_rules": [], "missing_fields": [], "assumptions": [], "reason": "NO_PROMO_RULE"}
     if is_injection(raw_text):
         return empty
-    rules = [{"rule_id": f"R{i}", "type": _kind(text), "text": text}
-             for i, text in enumerate(_clauses(raw_text), 1)]
+    rules = [
+        {"rule_id": f"R{i}", "type": _kind(text), "text": text}
+        for i, text in enumerate(_clauses(raw_text), 1)
+    ]
     if not any(r["type"] in _OFFERS for r in rules):
         return empty
-    return dict(parsed_rules=rules, missing_fields=_missing(rules), assumptions=[], reason="OK")
+    return {
+        "parsed_rules": rules,
+        "missing_fields": _missing(rules),
+        "assumptions": [],
+        "reason": "OK",
+    }
 
 
 def validate_parse(raw_text, parser_output):
-    """After Schema validation, require exact coverage for the fixture grammar."""
     if not isinstance(parser_output, dict):
         raise ValueError("Parser 输出必须是对象")
     expected = parse_fixture(raw_text)

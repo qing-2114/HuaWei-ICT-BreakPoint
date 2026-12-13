@@ -1,5 +1,3 @@
-"""Optional FastAPI/Node contract replay. Requires the repository test extras."""
-
 import json
 import subprocess
 from pathlib import Path

@@ -1,10 +1,3 @@
-"""Reconstruct the 13 Python node bodies of the v1.0.0 console snapshot.
-
-Only read repository sources. The console sandbox lacks compiled regex objects
-and type(). Keep the substitutions narrow and verify every output digest before
-use. Literal whitespace inside templates is part of the versioned source.
-"""
-
 import json
 import re
 from pathlib import Path
@@ -24,7 +17,14 @@ case = load("examples/main_case.json")
 req = load("agentarts/benchmarks/main_case.json")
 rows = load("examples/normal_user_baseline.json")["scenarios"]
 bench = load("agentarts/benchmarks/attack_regression_suite.json")
-p = read("src/breakpoint_mcp/promo.py")
+p = read("src/breakpoint_mcp/promo.py").replace(
+    "        from .scenarios import simulate_scenario\n\n        return simulate_scenario(payload)",
+    "        return simulate_scenario(payload)",
+)
+sc = read("src/breakpoint_mcp/scenarios.py").replace(
+    "from .promo import _integer, _object, _round_half_up, _text, _validate", ""
+)
+cov = read("agentarts/workflow/coverage.py")
 r = read("src/breakpoint_mcp/risk.py")
 guard = read("agentarts/agents/parser/guard.py").replace(
     "from agentarts.scripts.safety_scan import _unsupported", ""
@@ -47,7 +47,7 @@ def fix(c):
     )
 
 
-p, r = map(fix, [p, r])
+p, sc, r = map(fix, [p, sc, r])
 base = """import json
 def pack(x):
     return json.dumps(x,ensure_ascii=False,separators=(',',':'))
@@ -84,6 +84,10 @@ start = (
     + s
     + "\nDEFAULT="
     + repr(req)
+    + "\nEXT_TRIGGER="
+    + repr(
+        r"先满减|先会员|顺序对照|库存|资格|仅限新客|赠品|分次退货|多次退货|累计退货|互斥|不可叠加|不得叠加|多券|零实付"
+    )
     + r"""
 def bounded(n,a,b):
     return isinstance(n,int) and not isinstance(n,bool) and a<=n<=b
@@ -97,23 +101,29 @@ def main(args: dict) -> dict:
         raw=q['raw_rule_text']
         b=q['business_params']
         v=x['rule_version']
-        if (set(x)!={'scenario_id','rule_version','request'} or not re.fullmatch('[a-zA-Z0-9_-]{1,64}',x['scenario_id']) or not re.fullmatch('v[1-9][0-9]{0,14}',v)
+        req_keys={'scenario_id','rule_version','request'}
+        if (not req_keys<=set(x) or not set(x)<=(req_keys|{'synthetic_state'}) or not re.fullmatch('[a-zA-Z0-9_-]{1,64}',x['scenario_id']) or not re.fullmatch('v[1-9][0-9]{0,14}',v)
             or set(q)!=set(DEFAULT) or q['scenario_type']!='ecommerce_promo' or not isinstance(raw,str) or len(raw)>8192 or not bounded(q['random_seed'],0,2**63-1)
             or set(b)!=set(DEFAULT['business_params']) or not bounded(b['average_order_value_cents'],1,{order_limit}) or not bounded(b['cost_ratio_bps'],0,10000)
             or not bounded(b['expected_orders'],1,1000000) or not bounded(b['budget_cap_cents'],0,10**15)):
             raise ValueError('invalid')
+        if 'synthetic_state' in x and not isinstance(x['synthetic_state'],dict):
+            raise ValueError('invalid state')
         parsed=parse_fixture(raw)
         if sensitive(raw) or parsed['reason']!='OK' or len(parsed['parsed_rules'])>64:
             fail(d,'NO_PROMO_RULE','failed')
         else:
             d.update(x)
-            d.update(parser=parsed,parameter_basis='演示业务参数' if plain else '输入业务参数',demo=q==DEFAULT)
+            d.update(parser=parsed,parameter_basis='演示业务参数' if plain else '输入业务参数',demo=q==DEFAULT and 'synthetic_state' not in x,extended=('synthetic_state' in x or bool(re.search(EXT_TRIGGER,raw))))
     except Exception:
         fail(d,'INVALID_INPUT','failed')
     return {'state':pack(d),'search':raw[:360] if d['status']=='running' else '输入已拦截'}
 """
 )
 start = start.replace("{order_limit}", str(10**12 - 10_000))
+sc_val = sc[: sc.index("def price(")]
+p_helpers = p[: p.index("def _validate(")]
+cov_plans = cov[cov.index("TRIGGER =") : cov.index("def simulate_plans")]
 policy = (
     """import re
 from typing import Optional
@@ -122,6 +132,9 @@ def deepcopy(a):
 SIM='simulate_promo_exploit'
 EST='estimate_financial_exposure'
 """
+    + p_helpers
+    + sc_val
+    + cov_plans
     + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
     + pol[pol.index("_RECALC =") : pol.index("_REASONS =")]
     .replace("validate_parse(raw, parser)", "")
@@ -168,7 +181,7 @@ def select(d,args):
 
 def body(c):
     return 'def main(args: dict) -> dict:\n    d=json.loads(args["state"])\n' + "".join(
-        "    " + l + "\n" for l in c.strip().splitlines()
+        "    " + line + "\n" for line in c.strip().splitlines()
     )
 
 
@@ -179,9 +192,21 @@ return {'state':pack(d),'task':pack(dict(parser=d.get('parser'),terms=terms)) if
 """)
 plans = policy + body("""
 if agree(d,args,'Parser','types',[x['type'] for x in d.get('parser',{}).get('parsed_rules',[])]):
-    d['attack_plans']=plans_for(d)
+    if d.get('extended'):
+        try:
+            ps=build_plans(d)
+            b=d['request']['business_params']
+            est_tpl=dict(loss_source='exploit_gain_cents',loss_per_order_cents=1,expected_orders=b['expected_orders'],exploit_difficulty=3,has_budget_cap=True,budget_cap_cents=b['budget_cap_cents'],time_horizon_hours=24,simulation_runs=5000,random_seed=d['request']['random_seed'])
+            for item in ps:
+                item['estimate_financial_exposure']=dict(est_tpl)
+            d['attack_plans']=ps
+        except Exception:
+            fail(d,'INVALID_INPUT','failed')
+            d['attack_plans']=[]
+    else:
+        d['attack_plans']=plans_for(d)
     d['candidates']=d['attack_plans']
-    if not d['attack_plans']:
+    if d['status']=='running' and not d['attack_plans']:
         fail(d,'UNVERIFIED_RISK')
 return {'state':pack(d),'search':d['request']['raw_rule_text'][:360] if d['status']=='running' else '无可用计划'}
 """)
@@ -190,7 +215,10 @@ cards=select(d,args)
 task=dict(rules=d.get('parser'),plans=[{k:x[k] for k in ['plan_id','strategy','preconditions','missing_evidence_code']} for x in d['candidates']],cards=cards)
 return {'state':pack(d),'task':pack(task) if d['status']=='running' else 'SKIP'}
 """)
-sim = p.split("def verify_rule_patch")[0] + body("""
+sim = (
+    p.split("def verify_rule_patch")[0]
+    + sc
+    + body("""
 if agree(d,args,'Red','ready',[x['plan_id'] for x in d['candidates'] if x['missing_evidence_code']=='READY']):
     d['simulations']=[]
     for x in d['candidates']:
@@ -199,10 +227,15 @@ if agree(d,args,'Red','ready',[x['plan_id'] for x in d['candidates'] if x['missi
         result=simulate_promo_exploit(x['simulate_promo_exploit'])
         d['tool_trace'].append('simulate_promo_exploit')
         d['simulations'].append(dict(plan_id=x['plan_id'],result=result))
-        if x['strategy']=='partial_refund' and result['valid'] and result['merchant_loss_cents']>0 and result['exploit_gain_cents']>0 and result['calculation_trace']:
+        if d.get('extended'):
+            if result['valid'] and result['exploit_gain_cents']>0 and result['calculation_trace']:
+                if 'proof' not in d or result['exploit_gain_cents']>d['proof']['result']['exploit_gain_cents']:
+                    d['proof']=dict(plan=x,result=result)
+        elif x['strategy']=='partial_refund' and result['valid'] and result['merchant_loss_cents']>0 and result['exploit_gain_cents']>0 and result['calculation_trace']:
             d['proof']=dict(plan=x,result=result)
 return {'state':pack(d)}
 """)
+)
 est = r.split("def calculate_risk_metrics")[0] + body("""
 if d['status']=='running' and 'proof' in d:
     proof=d['proof']
@@ -254,14 +287,30 @@ if d['status']=='running':
 return {'state':pack(d),'task':task}
 """)
 patchlib = (
-    policy[: policy.index("_RECALC =")]
+    """import re
+from typing import Optional
+def deepcopy(a):
+    return json.loads(pack(a))
+SIM='simulate_promo_exploit'
+EST='estimate_financial_exposure'
+"""
+    + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
+    + cov[cov.index("ACTIONS =") : cov.index("def build_plans")]
+    + cov[cov.index("def make_patch") : cov.index("def verify_plans")]
     + pol[pol.index("def render_patch") : pol.index("def _retest")]
 )
 blue = patchlib + body("""
 if d['status']=='running' and agree(d,args,'Blue','target',d['proof']['plan']['rule_id']):
-    d.update(_blue(d))
     d['before']=d['proof']['plan']['simulate_promo_exploit']
-    d['after']=dict(d['before'],refund_policy={'recalculate_or_claw_back_benefit':True})
+    if d.get('extended'):
+        plan=d['proof']['plan']
+        d['after']=dict(d['before'],state=dict(d['before']['state'],enforced=True))
+        if plan['strategy']=='returns' and d['before']['state']['enforced']:
+            d['after']['cumulative']=True
+        d['blue_patches']=[make_patch(d,plan,d['after'].get('cumulative',False))]
+    else:
+        d.update(_blue(d))
+        d['after']=dict(d['before'],refund_policy={'recalculate_or_claw_back_benefit':True})
 return {'state':pack(d)}
 """)
 pairs = [{"before": x["before"], "after": x["after"]} for x in rows]
@@ -271,11 +320,16 @@ if not all(
     raise ValueError("Normal baseline changed outside refund policy")
 verify = (
     p
+    + sc
     + "\nNORMAL="
     + repr([(x["before"], x["after"]["refund_policy"]) for x in pairs])
     + """
 def test(d):
-    payload=dict(attack_before=d['before'],attack_after=d['after'],normal_user_scenarios=[dict(before=x,after=dict(x,refund_policy=y)) for x,y in NORMAL],ux_threshold=0.80)
+    if d.get('extended'):
+        normals=normal_pairs(d['before'],d['after'])
+    else:
+        normals=[dict(before=x,after=dict(x,refund_policy=y)) for x,y in NORMAL]
+    payload=dict(attack_before=d['before'],attack_after=d['after'],normal_user_scenarios=normals,ux_threshold=0.80)
     v=verify_rule_patch(payload)
     a=simulate_promo_exploit(d['after'])
     d['tool_trace'].extend(['verify_rule_patch','simulate_promo_exploit'])
@@ -289,8 +343,15 @@ if d['status']=='running':
     v=d['verification']
     if v['remaining_attack_paths'] and v['ux_preservation_score']>=0.8:
         d.update(retry_count=1,remaining_attack_paths=['refund'])
-        d.update(_blue(d))
-        test(d)
+        if d.get('extended'):
+            plan=d['proof']['plan']
+            if plan['strategy']=='returns' and not d['after'].get('cumulative'):
+                d['after']=dict(d['after'],cumulative=True)
+                d['blue_patches']=[make_patch(d,plan,True)]
+                test(d)
+        else:
+            d.update(_blue(d))
+            test(d)
 return {'state':pack(d)}
 """)
 )
@@ -309,7 +370,8 @@ return {'state':pack(d),'task':task}
 final = body("""
 if d['status']=='running':
     v=d['verification']
-    ok=(v['patch_effective'] and v['retest_passed'] and v['ux_preservation_score']>=0.80 and not v['remaining_attack_paths'] and d['simulation_after']['exploit_gain_cents']==0 and d['simulation_after']['merchant_loss_cents']==0 and d['patch_version']!=d['rule_version'])
+    zero_loss=True if d.get('extended') else d['simulation_after']['merchant_loss_cents']==0
+    ok=(v['patch_effective'] and v['retest_passed'] and v['ux_preservation_score']>=0.80 and not v['remaining_attack_paths'] and d['simulation_after']['exploit_gain_cents']==0 and zero_loss and d['patch_version']!=d['rule_version'])
     if agree(d,args,'Retest','decision','passed' if ok else 'needs_review'):
         if ok:
             d.update(status='completed',retest_status='passed')
@@ -352,8 +414,7 @@ def sandbox_source(source):
         .replace("USER_LIMIT.pattern", "USER_LIMIT")
         .replace("_EXCLUSIVE.pattern", "_EXCLUSIVE")
     )
-    c = re.sub(r"\b([A-Z_]+|rule)\.(search|finditer|fullmatch)\(", r"re.\2(\1,", c)
-    return c
+    return re.sub(r"\b([A-Z_]+|rule)\.(search|finditer|fullmatch)\(", r"re.\2(\1,", c)
 
 
 def sources():

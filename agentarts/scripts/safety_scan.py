@@ -1,9 +1,3 @@
-"""Offline, read-only heuristic checks. Never print matched content.
-
-扫描常见凭证、号码和越界实测声明。编码、拆分、同义改写可能漏报，合成
-号码也可能触发。交接前仍需人工比对原始记录、截图和脱敏范围，不能用
-零命中证明没有泄漏或替代平台原始证据。只允许 UTF-8 文本交付。
-"""
 import re
 import stat
 import unicodedata
@@ -20,10 +14,13 @@ _ASSIGN = r"""["']?\s*[:=]\s*["']?"""
 _CLOUD_KEY = r"(?:huawei[ _-]?cloud[ _-]?(?:sdk[ _-]?)?|sdk[ _-])(?:ak|sk|security[ _-]?token)"
 _CHECKS = {
     "疑似凭证": re.compile(
-        r"(?i)(?:" + _CLOUD_KEY + r"|api[ _-]?key|access[ _-]?key(?:[ _-]?id)?|secret(?:[ _-]?key)?|"
+        r"(?i)(?:"
+        + _CLOUD_KEY
+        + r"|api[ _-]?key|access[ _-]?key(?:[ _-]?id)?|secret(?:[ _-]?key)?|"
         r"client[ _-]?secret|(?:access[ _-]?|refresh[ _-]?|id[ _-]?)?token|authorization|"
         r"password|passwd|pwd|username|账号|帐号|用户名|口令|密码|密钥|令牌|\b[as]k\b)"
-        + _ASSIGN + r"[\w/+.!@%$~=-]{3,}|"
+        + _ASSIGN
+        + r"[\w/+.!@%$~=-]{3,}|"
         r"(?:bearer|basic)\s+[\w+/=.~-]{6,}|-----BEGIN [ A-Z0-9]*PRIVATE KEY-----|"
         r"(?:AKIA|ASIA)[A-Z0-9]{16}|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}|"
         r"eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}|[\w+-]{1,32}://[^\s/:]+:[^\s/@]+@"
@@ -44,12 +41,10 @@ _CHECKS = {
     ),
 }
 
-# Avoid treating exact project limits in schema declarations as order IDs.
-# Keep the same digits in ordinary text, credentials and order fields visible.
 _PROJECT_LIMITS = (10**12 - 10_000, 10**12, -(10**12), 10**15, -(10**15), -(10**19), 2**63 - 1)
 _DECLARED_LIMIT = re.compile(
     r'("(?:minimum|maximum)"\s*:\s*|MAX_(?:AMOUNT|CENTS|SEED)\s*=\s*)'
-    r'(?:' + "|".join(map(str, _PROJECT_LIMITS)) + r')\b'
+    r"(?:" + "|".join(map(str, _PROJECT_LIMITS)) + r")\b"
 )
 _PRIVATE_CONTEXT = re.compile(
     r"(?i)" + _CLOUD_KEY + r"|authorization|bearer|(?:api[_-]?key|password|token|密钥|密码)[:=]"
@@ -63,8 +58,6 @@ _INCOMPLETE = re.compile(
     r"(?:model|llm).{0,12}(?:estimat|guess|predict)"
 )
 
-# Preserve the two documented scopes, even in reports and tables. A matching
-# keyword in a different sentence cannot vouch for a newly asserted capability.
 _CLAIM = re.compile(
     r"(?i)(?:已(?:经)?(?:在|通过|完成)?(?:华为云)?(?:AgentArts)?(?:控制台|云端|线上|平台)(?:上)?"
     r"(?:完成|成功)?(?:实测|验证|跑通|联调|调通|测试|上线|发布)|"
@@ -78,7 +71,8 @@ _CLAIM = re.compile(
     r"(?:MCP|InvokeRuntime|五角色|全链路|Trace导出)(?:已实测|实测通过|已跑通|已联调)|"
     r"(?:console|cloud)[_ -]?(?:tested|verified|validated|passed|deployed)|"
     r"(?:verified|tested|validated|deployed|passed)(?:[ _-]+(?:in|on|to|via|the|agentarts)){0,4}"
-    r"[ _-]+(?:console|cloud)|(?:MCP|AgentArts|InvokeRuntime).{0,18}(?:live call succeeded|deployed successfully))"
+    r"[ _-]+(?:console|cloud)|"
+    r"(?:MCP|AgentArts|InvokeRuntime).{0,18}(?:live call succeeded|deployed successfully))"
 )
 _RECORDED = re.compile(
     r"(?i)预检|precheck|试运行调用详情|开始→大模型→结束|三库|"
@@ -101,11 +95,10 @@ def _unsupported(line):
         compact = re.sub(r"[\s*`]", "", clause)
         if _RECORDED.search(compact) and not _UNRECORDED.search(compact):
             continue
-        # A warning or a false status applies only to its own claim.
         for wording in (compact, clause):
             for claim in _CLAIM.finditer(wording):
-                prefix = re.sub(r"[\s*_`-]", "", wording[:claim.start()])
-                if _NEGATED.search(prefix) or _FALSE_FIELD.search(wording[claim.end():]):
+                prefix = re.sub(r"[\s*_`-]", "", wording[: claim.start()])
+                if _NEGATED.search(prefix) or _FALSE_FIELD.search(wording[claim.end() :]):
                     continue
                 return True
     return False
@@ -119,17 +112,16 @@ def _normalize(text):
 
 
 def sensitive(text: str) -> bool:
-    """Reject private material before storing untrusted text in a report."""
     if not isinstance(text, str):
         raise ValueError("脱敏检查仅接受文本")
     text = _normalize(text)
     compact = "".join(text.split())
-    return bool(_PRIVATE_CONTEXT.search(compact) or
-                any(rule.search(text) for rule in _CHECKS.values()))
+    return bool(
+        _PRIVATE_CONTEXT.search(compact) or any(rule.search(text) for rule in _CHECKS.values())
+    )
 
 
 def unsafe_trace(text: str) -> bool:
-    """Successful tool traces must not claim failures or substitute estimates."""
     if sensitive(text):
         return True
     text = _normalize(text)
@@ -138,7 +130,6 @@ def unsafe_trace(text: str) -> bool:
 
 
 def scan(root: Path) -> list[str]:
-    """Inspect a tree without following links. Sort results for reproducible checks."""
     root = Path(root)
     problems = []
 
@@ -159,7 +150,7 @@ def scan(root: Path) -> list[str]:
             elif not stat.S_ISREG(mode) or path == root:
                 problems.append(f"{relative} 非普通文件或根目录无效")
             elif path.parent.name == "__pycache__" and path.suffix == ".pyc":
-                return  # ignored interpreter cache, still reject links above
+                return
             elif path.suffix.lower() not in _TEXT:
                 problems.append(f"{relative} 未审核文件类型")
             else:

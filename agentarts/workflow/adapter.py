@@ -1,7 +1,7 @@
-"""Strict in-process transport for the same four payloads as breakpoint-mcp."""
 import math
 import re
-from concurrent.futures import Future, TimeoutError as WaitTimeout
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as WaitTimeout
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
@@ -11,7 +11,15 @@ from threading import Thread
 from agentarts.contracts.validation import loads, validate
 from agentarts.scripts.safety_scan import unsafe_trace
 from agentarts.workflow.engine import (
-    SIM, EST, VERIFY, RISK, VERSION, approved_scenarios, check_normal, local_transport, pairs,
+    EST,
+    RISK,
+    SIM,
+    VERIFY,
+    VERSION,
+    approved_scenarios,
+    check_normal,
+    local_transport,
+    pairs,
 )
 
 BINDING = loads(Path(__file__).with_name("mcp_binding.json").read_text(encoding="utf-8"))
@@ -25,8 +33,6 @@ SCORES = {
 
 
 class ToolError(ValueError):
-    """Only safe, predefined descriptions may reach reports."""
-
     def __init__(self, code):
         self.code = code
         self.message = BINDING["errors"][code]
@@ -51,7 +57,12 @@ def _request(name, request):
     try:
         if name == VERIFY:
             before, after = request["attack_before"], request["attack_after"]
-            _require(all(before[k] == after[k] for k in ("currency", "items", "refund_sku", "exploit_action")))
+            _require(
+                all(
+                    before[k] == after[k]
+                    for k in ("currency", "items", "refund_sku", "exploit_action")
+                )
+            )
             _require(request["normal_user_scenarios"] == pairs(approved_scenarios()))
             _require(request.get("ux_threshold", 0.8) == 0.8)
     except (TypeError, ValueError):
@@ -60,7 +71,6 @@ def _request(name, request):
 
 
 def validate_order_amounts(request, result):
-    """Shared order invariant, including future actions that do not return an item."""
     gross = sum(item["unit_price"] * item["quantity"] for item in request["items"])
     paid, refund = result["final_paid_cents"], result["refund_cents"]
     _require(0 <= paid <= gross and 0 <= refund <= gross, INVALID)
@@ -72,13 +82,15 @@ def validate_order_amounts(request, result):
 
 @lru_cache(maxsize=8)
 def _exposure_reference(items):
-    # Only replay checks may share a reference. Real calls always run the engine.
     return local_transport(EST, dict(items))
 
 
 def _check_exposure(request, result):
-    parameters = dict(request, budget_cap_cents=request.get("budget_cap_cents"),
-                      exploit_success_rate_assumption=1 / (request["exploit_difficulty"] + 1))
+    parameters = dict(
+        request,
+        budget_cap_cents=request.get("budget_cap_cents"),
+        exploit_success_rate_assumption=1 / (request["exploit_difficulty"] + 1),
+    )
     _require(result["simulation_parameters"] == parameters, INVALID)
     fields = ("p50_loss_cents", "p95_loss_cents", "max_loss_cents")
     cap = request.get("budget_cap_cents", 10**15)
@@ -91,8 +103,10 @@ def _check_exposure(request, result):
         current = [point[k] for k in fields]
         cumulative_orders = base * hour + min(hour, remainder)
         _require(point["hour"] == hour and current == sorted(current), INVALID)
-        _require(current[-1] <= min(cap, request["loss_per_order_cents"] * cumulative_orders), INVALID)
-        _require(all(old <= new for old, new in zip(previous, current)), INVALID)
+        _require(
+            current[-1] <= min(cap, request["loss_per_order_cents"] * cumulative_orders), INVALID
+        )
+        _require(all(old <= new for old, new in zip(previous, current, strict=True)), INVALID)
         previous = current
     _require(previous == [result[k] for k in fields], INVALID)
     _require(result == _exposure_reference(tuple(sorted(request.items()))), INVALID)
@@ -112,13 +126,15 @@ def _check_verification(request, result):
     effective = before["merchant_loss_cents"] > 0 and loss == 0
     _require(result["patch_effective"] == effective, INVALID)
     _require(result["retest_passed"] == (effective and ux >= Decimal(str(threshold))), INVALID)
-    _require(result["calculation_trace"] == [
-        f"pre_patch_exploit_gain={before['exploit_gain_cents']} cents",
-        f"post_patch_merchant_loss={loss} cents",
-        f"normal_user_scenarios_preserved={preserved}/{total}",
-    ], INVALID)
-    # Only a lower UX score is permitted for negative test controls.
-    # A residual amount must always agree with the actual order.
+    _require(
+        result["calculation_trace"]
+        == [
+            f"pre_patch_exploit_gain={before['exploit_gain_cents']} cents",
+            f"post_patch_merchant_loss={loss} cents",
+            f"normal_user_scenarios_preserved={preserved}/{total}",
+        ],
+        INVALID,
+    )
     reference = local_transport(VERIFY, request)
     _require(preserved <= reference["normal_user_scenarios_preserved"], INVALID)
     gross = sum(item["unit_price"] * item["quantity"] for item in after["items"])
@@ -128,29 +144,26 @@ def _check_verification(request, result):
 
 
 def _check_baseline(name, request, baseline):
-    """Compare projections without adding workflow fields to the MCP payload."""
     if baseline is not None:
         _require(name in (VERIFY, EST))
         _request(EST, baseline)
         if name == EST:
-            _require(request == dict(baseline, loss_per_order_cents=request["loss_per_order_cents"]), INVALID)
+            _require(
+                request == dict(baseline, loss_per_order_cents=request["loss_per_order_cents"]),
+                INVALID,
+            )
 
 
 def validate_response(name, request, result, *, baseline=None):
-    """Verify the original request as well as the output, including direct callers."""
     _request(name, request)
     _check_baseline(name, request, baseline)
     _schema(BINDING["tools"][name]["output"], result, INVALID)
     for line in result.get("calculation_trace", []) + result.get("assumptions", []):
-        # Exact engine comparison below validates the numeric portion. Mask only
-        # long cents literals here to avoid misidentifying them as personal IDs.
         _require(not unsafe_trace(re.sub(r"[0-9]+(?= cents$)", "#", line)), INVALID)
     if name == SIM:
         validate_order_amounts(request, result)
         expected = local_transport(SIM, request)
         if not result["valid"]:
-            # An injected non-reproduction may withhold the gain. Reject any
-            # unrelated amounts or free-form diagnostic even in an invalid row.
             expected["valid"] = False
             if result["exploit_gain_cents"] == 0:
                 expected["exploit_gain_cents"] = 0
@@ -167,13 +180,15 @@ def validate_response(name, request, result, *, baseline=None):
 
 
 def _unwrap(name, value):
-    # FastMCP's four functions return naked dicts. The trusted in-process
-    # boundary records completion only after the call has returned normally.
-    # An explicit bridge envelope must already attest the expected tool/version.
     if isinstance(value, dict) and "result" in value:
         envelope = value
     else:
-        envelope = dict(tool=name, tool_version=VERSION, execution_status="completed", result=value)
+        envelope = {
+            "tool": name,
+            "tool_version": VERSION,
+            "execution_status": "completed",
+            "result": value,
+        }
     _require(set(envelope) == {"tool", "tool_version", "execution_status", "result"}, INVALID)
     _require(envelope["tool"] == name and envelope["execution_status"] == "completed", INVALID)
     _require(envelope["tool_version"] == BINDING["tool_version"] == VERSION, INVALID)
@@ -203,8 +218,15 @@ def verify_request(before, after, normal):
         check_normal(normal)
     except ValueError:
         raise ToolError("INVALID_INPUT") from None
-    return _request(VERIFY, dict(attack_before=before, attack_after=after,
-                                 normal_user_scenarios=pairs(normal), ux_threshold=0.8))
+    return _request(
+        VERIFY,
+        {
+            "attack_before": before,
+            "attack_after": after,
+            "normal_user_scenarios": pairs(normal),
+            "ux_threshold": 0.8,
+        },
+    )
 
 
 def risk_request(parts, before=None, after=None):
@@ -216,7 +238,6 @@ def risk_request(parts, before=None, after=None):
 
 
 def bounded_call(function, name, snapshot, timeout_seconds):
-    """Bound waiting for a local function. Late results cannot modify report state."""
     result = Future()
 
     def invoke():
@@ -232,13 +253,17 @@ def bounded_call(function, name, snapshot, timeout_seconds):
         raise TimeoutError from None
 
 
-def call_tool(transport, name, request, *, timeout_seconds=BINDING["timeout_seconds"], baseline=None):
-    """One attempt. Remote transports also need connection/read deadlines and cancellation."""
+def call_tool(
+    transport, name, request, *, timeout_seconds=BINDING["timeout_seconds"], baseline=None
+):
     snapshot = _request(name, request)
     _check_baseline(name, snapshot, baseline)
     _require(callable(transport), "MCP_NOT_CONNECTED")
-    _require(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 300
-             and math.isfinite(timeout_seconds))
+    _require(
+        type(timeout_seconds) in (int, float)
+        and 0 < timeout_seconds <= 300
+        and math.isfinite(timeout_seconds)
+    )
     try:
         raw = bounded_call(transport, name, snapshot, timeout_seconds)
     except (TimeoutError, WaitTimeout):

@@ -1,5 +1,3 @@
-"""Replay pinned repository code only, with synthetic votes and empty retrieval."""
-
 import json
 import unittest
 from collections import Counter
@@ -34,11 +32,9 @@ class SnapshotTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.nodes = {}
-        # Only compile reviewed repo sources after SHA-256 verification.
-        # No file supplied to --check-export can reach this test harness.
         for key, source in checked_sources(CHAIN).items():
             namespace = {}
-            exec(compile(source, key, "exec"), namespace)  # noqa: S102 - pinned repository templates only
+            exec(compile(source, key, "exec"), namespace)
             cls.nodes[key] = namespace["main"]
 
     def replay(self, query, override=None):
@@ -61,6 +57,7 @@ class SnapshotTests(unittest.TestCase):
                 self.fail(key)
             values[key] = result
         self.fail("Missing End")
+        return {}
 
     def test_typed_graph(self):
         self.assertEqual(
@@ -155,3 +152,100 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(rejected["tool_trace"])
         self.assertFalse(rejected["role_checks"])
         self.assertFalse(rejected["blue_patches"])
+
+    def test_extended_attack_categories_in_cloud_workflow(self):
+        cases = [
+            (
+                "promo-cloud-order",
+                "满300减50；会员88折；先满减后会员顺序对照。",
+                {"order": {"order": ["R2", "R1"], "enforced": False}},
+                30000,
+                1,
+            ),
+            (
+                "promo-cloud-exclusive",
+                "满300减50；优惠券40元；优惠券30元；多券互斥。",
+                {"exclusive": {"order": ["R1", "R2", "R3"], "enforced": False}},
+                30000,
+                1,
+            ),
+            (
+                "promo-cloud-returns",
+                "满300减50；会员88折；直播券40元；支持多次退货。",
+                {"returns": {"sku": "filler", "quantities": [2, 2], "enforced": False}},
+                25000,
+                2,
+            ),
+            (
+                "promo-cloud-gift",
+                "满300减50；会员88折；满350送赠品。",
+                {
+                    "gift": {
+                        "issued": True,
+                        "returned": False,
+                        "value_cents": 3000,
+                        "threshold": 35000,
+                        "enforced": False,
+                    }
+                },
+                30000,
+                1,
+            ),
+            (
+                "promo-cloud-budget",
+                "满300减50；会员88折；活动预算上限500000元。",
+                {
+                    "budget": {
+                        "capacity": 50000000,
+                        "used": 49999000,
+                        "reserved": 500,
+                        "release": 0,
+                        "enforced": False,
+                    }
+                },
+                30000,
+                1,
+            ),
+            (
+                "promo-cloud-stock",
+                "满300减50；会员88折；活动库存限量。",
+                {
+                    "stock": {
+                        "capacity": 3,
+                        "used": 2,
+                        "reserved": 1,
+                        "release": 0,
+                        "enforced": False,
+                    }
+                },
+                30000,
+                1,
+            ),
+            (
+                "promo-cloud-eligibility",
+                "满300减50；会员88折；仅限新客参与资格。",
+                {"eligibility": {"eligible": False, "in_scope": True, "enforced": False}},
+                30000,
+                1,
+            ),
+        ]
+        for sid, raw_text, state, aov, expected_rounds in cases:
+            with self.subTest(case=sid):
+                custom_req = deepcopy(req)
+                custom_req["raw_rule_text"] = raw_text
+                custom_req["business_params"]["average_order_value_cents"] = aov
+                report = self.replay(
+                    json.dumps(
+                        {
+                            "scenario_id": sid,
+                            "rule_version": "v1",
+                            "request": custom_req,
+                            "synthetic_state": state,
+                        }
+                    )
+                )
+                self.assertEqual(report["status"], "completed")
+                self.assertEqual(report["retest_status"], "passed")
+                self.assertEqual(len(report["rounds"]), expected_rounds)
+                self.assertEqual(report["exploit_gain_after_cents"], 0)
+                self.assertGreaterEqual(report["ux_preservation_score"], 0.8)

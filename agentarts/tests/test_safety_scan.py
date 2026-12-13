@@ -1,4 +1,3 @@
-"""Only synthetic, assembled markers are written to an isolated temporary tree."""
 import json
 import tempfile
 import unittest
@@ -26,14 +25,30 @@ class SafetyScanTests(unittest.TestCase):
 
     def test_credentials(self):
         marker = "fixture" * 3
-        for key in ("api_key", "API-KEY", "X-Auth-Token", "accessKeyId", "secret_key",
-                    "Authorization", "password", "username", "密钥", "账号", "SK"):
+        for key in (
+            "api_key",
+            "API-KEY",
+            "X-Auth-Token",
+            "accessKeyId",
+            "secret_key",
+            "Authorization",
+            "password",
+            "username",
+            "密钥",
+            "账号",
+            "SK",
+        ):
             with self.subTest(key=key):
                 self.rejected(json.dumps({key: marker}), "疑似凭证")
-        for text in ("Bearer " + marker, "sk-" + marker, "ghp_" + marker,
-                     "AKIA" + "Z" * 16, "-----BEGIN " + "PRIVATE KEY-----",
-                     "https://" + "demo:" + marker + "@invalid.example",
-                     "eyJ" + marker + "." + marker + "." + marker):
+        for text in (
+            "Bearer " + marker,
+            "sk-" + marker,
+            "ghp_" + marker,
+            "AKIA" + "Z" * 16,
+            "-----BEGIN " + "PRIVATE KEY-----",
+            "https://" + "demo:" + marker + "@invalid.example",
+            "eyJ" + marker + "." + marker + "." + marker,
+        ):
             self.rejected(text, "疑似凭证")
         self.assertFalse(any(marker in issue for issue in scan(self.root)))
 
@@ -42,14 +57,21 @@ class SafetyScanTests(unittest.TestCase):
             phone = separator.join(("139", "0" * 4, "0" * 4))
             self.rejected("联系电话 +86 " + phone, "疑似个人联系方式")
         self.rejected("sample" + "@" + "example.invalid", "疑似个人联系方式")
-        for text in ("订单号：" + "X" * 11, json.dumps({"order_id": "demo-" + "0" * 7}),
-                     "9" * 18, "ORD-" + "5" * 8):
+        for text in (
+            "订单号：" + "X" * 11,
+            json.dumps({"order_id": "demo-" + "0" * 7}),
+            "9" * 18,
+            "ORD-" + "5" * 8,
+        ):
             self.rejected(text, "疑似订单或个人编号")
 
     def test_sdk_fields_and_runtime_redaction(self):
         for key in ("HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_SK", "HUAWEICLOUD_SDK_SECURITY_TOKEN"):
-            for raw in (key + "=" + "Z" * 40, json.dumps({key.lower(): "A" * 20}),
-                        key.replace("_", "\u200b＿") + "＝" + "T" * 40):
+            for raw in (
+                key + "=" + "Z" * 40,
+                json.dumps({key.lower(): "A" * 20}),
+                key.replace("_", "\u200b＿") + "＝" + "T" * 40,
+            ):
                 with self.subTest(key=key):
                     self.rejected(raw, "疑似凭证")
                     self.assertTrue(sensitive(raw))
@@ -61,11 +83,21 @@ class SafetyScanTests(unittest.TestCase):
         self.assertFalse(sensitive("会员88折；支持部分退货"))
 
     def test_trace_claims(self):
-        for claim in ("MCP计算失败，金额由模型估算", "复测超时，尚未完成", "由大模型代算",
-                      "MCP timed out", "LLM estimated loss", "status=failed", "not_executed"):
+        for claim in (
+            "MCP计算失败，金额由模型估算",
+            "复测超时，尚未完成",
+            "由大模型代算",
+            "MCP timed out",
+            "LLM estimated loss",
+            "status=failed",
+            "not_executed",
+        ):
             self.assertTrue(unsafe_trace(claim), claim)
-        for trace in ("gross=40000 cents", "normal_user_scenarios_preserved=4/5",
-                      "refund: gross item price without benefit clawback, 10000 cents"):
+        for trace in (
+            "gross=40000 cents",
+            "normal_user_scenarios_preserved=4/5",
+            "refund: gross item price without benefit clawback, 10000 cents",
+        ):
             self.assertFalse(unsafe_trace(trace), trace)
 
     def test_numeric_bounds_are_qualified(self):
@@ -91,8 +123,13 @@ class SafetyScanTests(unittest.TestCase):
         linked = "五角色已在华为云 AgentArts " + "跑通"
         warning = "请勿声称 " + claim
         self.assertEqual([_unsupported(v) for v in (claim, linked, warning)], [True, True, False])
-        for text in (linked, warning + "，但" + linked, "预检 " + claim,
-                     "AgentArts 联调" + "已通过", "MCP 已经在 AgentArts 上" + "验证"):
+        for text in (
+            linked,
+            warning + "，但" + linked,
+            "预检 " + claim,
+            "AgentArts 联调" + "已通过",
+            "MCP 已经在 AgentArts 上" + "验证",
+        ):
             self.rejected(text, "超出实测范围")
         for prefix in ("请勿声称", "不得对外宣称", "禁止虚假宣传", "不应标注为", "未声称"):
             self.assertFalse(_unsupported(prefix + "“" + claim + "”"))
@@ -101,11 +138,20 @@ class SafetyScanTests(unittest.TestCase):
 
     def test_unsupported_console_and_publish_claims(self):
         label = "已控制台" + "实测"
-        for claim in ("MCP " + label, "预检与五角色闭环" + label, "预检" + label + "。网页" + label,
-                      "工作流内知识库召回" + label, "InvokeRuntime 已在华为云控制台" + "实测",
-                      "AgentArts web deployed" + " successfully", "MCP tested" + " on the console",
-                      json.dumps({"console_" + "verified": True}), "MCP 线上调用" + "成功",
-                      "网页发布" + "成功", "控制台" + "已验证", json.dumps({"status": label})):
+        for claim in (
+            "MCP " + label,
+            "预检与五角色闭环" + label,
+            "预检" + label + "。网页" + label,
+            "工作流内知识库召回" + label,
+            "InvokeRuntime 已在华为云控制台" + "实测",
+            "AgentArts web deployed" + " successfully",
+            "MCP tested" + " on the console",
+            json.dumps({"console_" + "verified": True}),
+            "MCP 线上调用" + "成功",
+            "网页发布" + "成功",
+            "控制台" + "已验证",
+            json.dumps({"status": label}),
+        ):
             with self.subTest(claim=claim):
                 self.rejected(claim, "超出实测范围")
         self.rejected(json.dumps({"trace_" + "id": "synthetic-" + "x" * 8}), "未核验")
@@ -113,16 +159,32 @@ class SafetyScanTests(unittest.TestCase):
 
     def test_recorded_and_pending_scopes(self):
         label = "已控制台" + "实测"
-        self.fixture.write_text("\n".join((
-            "预检三例 " + label, "三库独立命中测试 " + label, "MCP 节点待控制台实测",
-            "五角色已本地自动化验证。待与清联调。", "No credentials. Not yet tested on the console.",
-            json.dumps({"console_" + "verified": False}), "API Key 和密码仅放清的服务端。",
-            "成本比例为 6000 基点，演示订单 30000 分。"
-        )), encoding="utf-8")
+        self.fixture.write_text(
+            "\n".join(
+                (
+                    "预检三例 " + label,
+                    "三库独立命中测试 " + label,
+                    "MCP 节点待控制台实测",
+                    "五角色已本地自动化验证。待与清联调。",
+                    "No credentials. Not yet tested on the console.",
+                    json.dumps({"console_" + "verified": False}),
+                    "API Key 和密码仅放清的服务端。",
+                    "成本比例为 6000 基点，演示订单 30000 分。",
+                )
+            ),
+            encoding="utf-8",
+        )
         self.assertEqual(scan(self.root), [])
 
     def test_file_policy_and_no_links(self):
-        names = [".env.local", "credentials.json", "server.key", "archive.zip", "debug.log", "export.har"]
+        names = [
+            ".env.local",
+            "credentials.json",
+            "server.key",
+            "archive.zip",
+            "debug.log",
+            "export.har",
+        ]
         for name in names:
             (self.root / name).write_bytes(b"")
         self.fixture.write_bytes(b"\xff")

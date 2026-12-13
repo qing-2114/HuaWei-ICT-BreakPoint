@@ -5,18 +5,32 @@ from agentarts.contracts.validation import SCHEMA, check_schema, loads, validate
 
 
 def examples(name):
-    return loads((SCHEMA.parent / 'examples' / (name + '.json')).read_text(encoding='utf-8'))
+    return loads((SCHEMA.parent / "examples" / (name + ".json")).read_text(encoding="utf-8"))
 
 
 class ContractTests(unittest.TestCase):
     def test_definitions_and_examples(self):
         check_schema(loads(SCHEMA.read_text(encoding="utf-8")))
         samples = examples("positive")
-        expected = {role + "_" + end for role in (
-            "parser", "red", "judge", "blue", "retest", "workflow", "simulate_promo_exploit",
-            "estimate_financial_exposure", "verify_rule_patch", "calculate_risk_metrics") for end in ("input", "output")}
-        expected.update(action + "_" + end for action in ("attack", "retest")
-                        for end in ("request", "response"))
+        expected = {
+            role + "_" + end
+            for role in (
+                "parser",
+                "red",
+                "judge",
+                "blue",
+                "retest",
+                "workflow",
+                "simulate_promo_exploit",
+                "estimate_financial_exposure",
+                "verify_rule_patch",
+                "calculate_risk_metrics",
+            )
+            for end in ("input", "output")
+        }
+        expected.update(
+            action + "_" + end for action in ("attack", "retest") for end in ("request", "response")
+        )
         expected.update(("main_case", "normal_user_baseline", "retest_case"))
         self.assertEqual(set(samples), expected)
         for name, value in samples.items():
@@ -34,10 +48,11 @@ class ContractTests(unittest.TestCase):
         for name, value in examples("positive").items():
             for k in value:
                 missing = {a: b for a, b in value.items() if a != k}
-                if ((name == "verify_rule_patch_input" and k == "ux_threshold") or
-                        (name == "calculate_risk_metrics_input" and k.endswith("_score"))):
-                    # Optional on the native wire. A missing component must never become a zero.
+                if (name == "verify_rule_patch_input" and k == "ux_threshold") or (
+                    name == "calculate_risk_metrics_input" and k.endswith("_score")
+                ):
                     from agentarts.workflow.adapter import local_transport
+
                     validate(name, missing)
                     actual = local_transport(name[:-6], missing)
                     if k == "ux_threshold":
@@ -83,7 +98,12 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate("retest_response", dict(rt, status=status, retest_status="passed"))
         out = examples("positive")["workflow_output"]
-        for k, v in (("retry_count", 3), ("random_seed", None), ("disclaimer", ""),
-                     ("status", "completed"), ("trace", [])):
+        for k, v in (
+            ("retry_count", 3),
+            ("random_seed", None),
+            ("disclaimer", ""),
+            ("status", "completed"),
+            ("trace", []),
+        ):
             with self.assertRaises(ValueError):
                 validate("workflow_output", {**out, k: v})

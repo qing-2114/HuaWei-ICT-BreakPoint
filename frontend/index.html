@@ -3,37 +3,54 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>BreakPoint · 促销规则攻防台</title>
+  <title>BreakPoint · 促销规则攻防指挥台</title>
   <link rel="stylesheet" href="./src/styles.css">
   <script type="module" src="./src/main.js"></script>
 </head>
 <body>
   <header><div class="wrap bar">
     <strong class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#3459e6"/><path fill="white" d="M8 6h11a6 6 0 0 1 4 10l-4 2H8l4-5h7a1.4 1.4 0 0 0 0-3H8zm0 15h12l5-3a6 6 0 0 1-6 8H8z"/></svg>BreakPoint</strong>
-    <span class="crumb">规则评估工作台</span>
-    <label class="mode">数据源<select id="mode"><option value="mock">Mock 模拟</option><option value="api">后端 API</option></select></label>
+    <span class="crumb">商业规则混沌免疫场</span>
+    <label class="mode">执行通道<select id="mode">
+      <option value="chaos" selected>攻防工作流（本地真实 MCP）</option>
+      <option value="agentarts">华为云 AgentArts（后端桥接）</option>
+      <option value="api">同步计算 API（固定主案例 v1）</option>
+      <option value="mock">Mock 模拟（离线演示）</option>
+    </select></label>
   </div></header>
   <main class="wrap">
-    <div class="bar title"><h1>促销规则攻防台</h1><span id="notice"></span></div>
+    <div class="bar title">
+      <h1>促销规则攻防指挥台</h1>
+      <div class="meta-bar">
+        <span id="runtime-badge" class="badge">引擎检测中</span>
+        <span id="notice"></span>
+      </div>
+    </div>
     <div id="error" role="alert" hidden></div>
     <div class="columns">
       <section>
-        <h2><svg viewBox="0 0 24 24"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>规则沙盒<button id="load" class="link">加载案例</button></h2>
+        <h2><svg viewBox="0 0 24 24"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>规则沙盒<button id="load" class="link" type="button">加载案例</button></h2>
         <form id="sandbox" novalidate>
-          <label id="endpoint" hidden>后端地址<input type="url" id="base" placeholder="留空使用同源地址"></label>
+          <label id="endpoint">后端地址<input type="url" id="base" placeholder="留空使用同源地址"></label>
+          <label id="preset-wrap">预置攻防场景<select id="preset"></select></label>
+          <p id="preset-desc"></p>
           <div id="fixed" hidden></div>
           <div id="editable">
-          <label>促销规则<textarea id="rules" rows="6" placeholder="输入活动条款、优惠和退款规则"></textarea></label>
-          <h3>业务参数</h3>
-          <div class="fields">
-            <label>客单价（元）<input id="amount" inputmode="decimal"></label>
-            <label>成本比例（%）<input id="cost" inputmode="decimal"></label>
-            <label>预计单量（单）<input id="orders" inputmode="numeric"></label>
-            <label>预算上限（元）<input id="budget" inputmode="decimal"></label>
+            <label>促销规则<textarea id="rules" rows="5" placeholder="输入活动条款、优惠、限购、预算与退款规则"></textarea></label>
+            <h3>业务参数</h3>
+            <div class="fields">
+              <label>客单价（元）<input id="amount" inputmode="decimal"></label>
+              <label>成本比例（%）<input id="cost" inputmode="decimal"></label>
+              <label>预计单量（单）<input id="orders" inputmode="numeric"></label>
+              <label>预算上限（元）<input id="budget" inputmode="decimal"></label>
+            </div>
+            <label class="seed">随机种子<input id="seed" inputmode="numeric"></label>
+            <details id="state-box">
+              <summary>合成状态参数（可选 JSON，覆盖限购/预算/库存/赠品/多批退货）</summary>
+              <textarea id="synthetic-state" rows="4" placeholder="留空按基础规则执行，或填写合法 JSON 对象"></textarea>
+            </details>
           </div>
-          <label class="seed">随机种子<input id="seed" inputmode="numeric"></label>
-          </div>
-          <button class="primary" id="run"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l13-8z"/></svg>启动攻防</button>
+          <button class="primary" id="run" type="submit"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l13-8z"/></svg>启动攻防</button>
         </form>
         <div id="parsed"></div>
       </section>
@@ -53,13 +70,17 @@
           </svg>
           <h3 id="prompt"></h3><p id="hint"></p>
         </div>
-        <button class="primary" id="retest" hidden>应用补丁并复测</button>
+        <button class="primary" id="retest" type="button" hidden>应用补丁并复测</button>
       </section>
       <section>
-        <h2><svg viewBox="0 0 24 24"><path d="M4 3v18h17M8 16v-5m5 5V6m5 10v-8"/></svg>风险评估</h2>
+        <h2><svg viewBox="0 0 24 24"><path d="M4 3v18h17M8 16v-5m5 5V6m5 10v-8"/></svg>风险与结果</h2>
         <div id="metrics"></div>
+        <div id="benchmark-wrap">
+          <h3>§7.2 评测基准<button id="run-benchmark" class="link" type="button">运行全套基准</button></h3>
+          <div id="benchmark"></div>
+        </div>
         <h3>导出报告</h3>
-        <div class="exports"><button data-format="md">Markdown</button><button data-format="json">JSON</button><button data-format="print">打印 / PDF</button></div>
+        <div class="exports"><button type="button" data-format="md">Markdown</button><button type="button" data-format="json">JSON</button><button type="button" data-format="print">打印 / PDF</button></div>
       </section>
     </div>
   </main>

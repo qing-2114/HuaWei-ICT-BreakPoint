@@ -1,3 +1,5 @@
+import os
+
 from mcp.server.fastmcp import FastMCP
 
 from breakpoint_mcp.promo import simulate_promo_exploit as run_promo_exploit
@@ -29,4 +31,20 @@ def calculate_risk_metrics(payload: dict) -> dict:
 
 
 def run():
-    mcp.run()
+    transport = os.getenv("BREAKPOINT_MCP_TRANSPORT", "stdio")
+    if transport == "stdio":
+        mcp.run()
+        return
+    if transport != "streamable-http":
+        raise ValueError("BREAKPOINT_MCP_TRANSPORT must be stdio or streamable-http")
+    host = os.getenv("BREAKPOINT_MCP_HOST", "127.0.0.1")
+    port = int(os.getenv("BREAKPOINT_MCP_PORT", "8000"))
+    if not host.strip() or not 1 <= port <= 65535:
+        raise ValueError("Streamable HTTP requires a host and a port in [1, 65535]")
+    mcp.settings.host = host
+    mcp.settings.port = port
+    mcp.run(transport="streamable-http")
+
+
+if __name__ == "__main__":
+    run()

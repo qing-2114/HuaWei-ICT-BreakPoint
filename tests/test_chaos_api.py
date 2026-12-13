@@ -1,0 +1,505 @@
+import json
+import os
+import time
+from unittest.mock import patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from breakpoint_api.agentarts_client import (
+    AgentArtsClientError,
+    invoke_workflow,
+    parse_sse_events,
+    runtime_status,
+)
+from breakpoint_api.main import app
+
+client = TestClient(app)
+
+MAIN_ATTACK = {
+    "scenario_type": "ecommerce_promo",
+    "raw_rule_text": "满300减50；会员88折；可叠加直播券；支持部分退货。",
+    "business_params": {
+        "average_order_value_cents": 30000,
+        "cost_ratio_bps": 6000,
+        "expected_orders": 10000,
+        "budget_cap_cents": 50000000,
+    },
+    "random_seed": 20261212,
+}
+
+
+def test_ping_health_presets_and_runtime_status():
+    assert client.get("/ping").json() == {"status": "healthy"}
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    presets_res = client.get("/api/v1/chaos/presets")
+    assert presets_res.status_code == 200
+    presets = presets_res.json()["presets"]
+    assert len(presets) >= 12
+    ids = {p["id"] for p in presets}
+    assert {
+        "promo-demo-001",
+        "promo-order-swap",
+        "promo-exclusive-coupons",
+        "promo-cumulative-returns",
+        "promo-gift-unreturned",
+        "promo-user-limit-violation",
+        "promo-user-limit-missing",
+        "promo-budget-exhausted",
+        "promo-stock-bypass",
+        "promo-eligibility-bypass",
+        "promo-boundary-zero-pay",
+        "promo-cost-6400",
+        "promo-injection-blocked",
+    } <= ids
+
+    status = client.get("/api/v1/chaos/runtime/status").json()
+    assert status["local_mcp"]["ready"] is True
+    assert "Bearer" not in json.dumps(status)
+
+
+def test_chaos_attack_retest_main_case_and_caller_isolation():
+    attack_res = client.post(
+        "/api/v1/chaos/attack",
+        json=MAIN_ATTACK,
+        headers={"X-Caller-Scope": "scope-a"},
+    )
+    assert attack_res.status_code == 200
+    attack = attack_res.json()
+    assert attack["status"] == "completed"
+    assert attack["source"] == "LOCAL_REAL_MCP"
+    assert attack["can_retest"] is True
+    assert len(attack["vulnerabilities"]) == 1
+    assert attack["max_loss_before_cents"] == 8764800
+    assert len(attack["hourly_loss_curve_before"]) == 24
+    assert len(attack["stage_statuses"]) == 5
+
+    isolated = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": attack["blue_patches"],
+            "random_seed": 20261212,
+        },
+        headers={"X-Caller-Scope": "scope-b"},
+    )
+    assert isolated.status_code == 404
+
+    bad_seed = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": attack["blue_patches"],
+            "random_seed": 1,
+        },
+        headers={"X-Caller-Scope": "scope-a"},
+    )
+    assert bad_seed.status_code == 422
+
+    destructive = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": [{"target_rule_id": "R4", "after_text": "取消全部优惠并禁止退货"}],
+            "random_seed": 20261212,
+        },
+        headers={"X-Caller-Scope": "scope-a"},
+    )
+    assert destructive.status_code == 422
+    assert destructive.json()["detail"]["code"] == "INVALID_PATCH"
+
+    retest_body = {
+        "scenario_id": attack["scenario_id"],
+        "original_rule_version": "v1",
+        "patches": attack["blue_patches"],
+        "random_seed": 20261212,
+        "idempotency_key": "idem-main-1",
+    }
+    retest_res = client.post(
+        "/api/v1/chaos/retest",
+        json=retest_body,
+        headers={"X-Caller-Scope": "scope-a"},
+    )
+    assert retest_res.status_code == 200
+    retest = retest_res.json()
+    assert retest["status"] == "completed"
+    assert retest["retest_status"] == "passed"
+    assert retest["rule_version"] == "v2"
+    assert retest["max_loss_after_cents"] == 0
+    assert retest["ux_preservation_score"] == 0.8
+    assert retest["exposure_reduction_bps"] == 10000
+    assert len(retest["hourly_loss_curve_after"]) == 24
+
+    replay = client.post(
+        "/api/v1/chaos/retest",
+        json=retest_body,
+        headers={"X-Caller-Scope": "scope-a"},
+    )
+    assert replay.status_code == 200
+    assert replay.json() == retest
+
+
+def test_chaos_two_round_cumulative_returns_and_cost_6400_exhausted():
+    cumulative_attack = client.post(
+        "/api/v1/chaos/attack",
+        json={
+            "scenario_type": "ecommerce_promo",
+            "raw_rule_text": "满300减50；会员88折；直播券40元；支持多次退货。",
+            "business_params": {
+                "average_order_value_cents": 25000,
+                "cost_ratio_bps": 6000,
+                "expected_orders": 10000,
+                "budget_cap_cents": 50000000,
+            },
+            "random_seed": 20261212,
+            "synthetic_state": {
+                "returns": {"sku": "filler", "quantities": [2, 2], "enforced": False}
+            },
+        },
+        headers={"X-Caller-Scope": "cum-scope"},
+    ).json()
+    assert cumulative_attack["can_retest"] is True
+
+    round1 = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": cumulative_attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": cumulative_attack["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "r1",
+        },
+        headers={"X-Caller-Scope": "cum-scope"},
+    ).json()
+    assert round1["status"] == "needs_review"
+    assert round1["retest_status"] == "failed"
+    assert round1["can_retry"] is True
+    assert round1["rule_version"] == "v2"
+
+    round2 = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": cumulative_attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": round1["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "r2",
+        },
+        headers={"X-Caller-Scope": "cum-scope"},
+    ).json()
+    assert round2["status"] == "completed"
+    assert round2["retest_status"] == "passed"
+    assert round2["rule_version"] == "v3"
+    assert round2["max_loss_after_cents"] == 0
+
+    over_cap = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": cumulative_attack["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": round2["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "r3",
+        },
+        headers={"X-Caller-Scope": "cum-scope"},
+    )
+    assert over_cap.status_code == 409
+
+    cost6400 = dict(MAIN_ATTACK)
+    cost6400["business_params"] = dict(MAIN_ATTACK["business_params"], cost_ratio_bps=6400)
+    atk6400 = client.post(
+        "/api/v1/chaos/attack",
+        json=cost6400,
+        headers={"X-Caller-Scope": "c6400"},
+    ).json()
+    r1 = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": atk6400["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": atk6400["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "c6400-1",
+        },
+        headers={"X-Caller-Scope": "c6400"},
+    ).json()
+    assert r1["can_retry"] is True
+    r2 = client.post(
+        "/api/v1/chaos/retest",
+        json={
+            "scenario_id": atk6400["scenario_id"],
+            "original_rule_version": "v1",
+            "patches": r1["blue_patches"],
+            "random_seed": 20261212,
+            "idempotency_key": "c6400-2",
+        },
+        headers={"X-Caller-Scope": "c6400"},
+    ).json()
+    assert r2["status"] == "needs_review"
+    assert r2["error"]["code"] == "MAX_RETRY_EXCEEDED"
+    assert r2["can_retry"] is False
+
+
+def test_async_jobs_attack_and_retest():
+    submitted = client.post(
+        "/api/v1/chaos/jobs/attack",
+        json=MAIN_ATTACK,
+        headers={"X-Caller-Scope": "job-scope"},
+    )
+    assert submitted.status_code == 200
+    job_id = submitted.json()["job_id"]
+    final_job = None
+    for _ in range(50):
+        poll = client.get(
+            f"/api/v1/chaos/jobs/{job_id}",
+            headers={"X-Caller-Scope": "job-scope"},
+        ).json()
+        if poll["job_status"] in ("completed", "failed"):
+            final_job = poll
+            break
+        time.sleep(0.05)
+    assert final_job is not None
+    assert final_job["job_status"] == "completed"
+    assert final_job["result"]["status"] == "completed"
+    assert (
+        client.get(
+            f"/api/v1/chaos/jobs/{job_id}",
+            headers={"X-Caller-Scope": "other-scope"},
+        ).status_code
+        == 404
+    )
+
+
+def test_invocations_agentarts_runtime_json_and_sse():
+    json_res = client.post(
+        "/invocations",
+        json={"inputs": {"query": "满300减50；会员88折；可叠加直播券；支持部分退货。"}},
+    )
+    assert json_res.status_code == 200
+    body = json_res.json()
+    assert body["result"]["retest_status"] == "passed"
+    parsed_content = json.loads(body["outputs"]["responseContent"])
+    assert parsed_content["retest"]["max_loss_after_cents"] == 0
+
+    sse_res = client.post(
+        "/invocations",
+        json={"query": "满300减50；会员88折；可叠加直播券；支持部分退货。", "stream": True},
+    )
+    assert sse_res.status_code == 200
+    assert "text/event-stream" in sse_res.headers["content-type"]
+    extracted = parse_sse_events(sse_res.text)
+    assert extracted["retest_status"] == "passed"
+
+
+def test_mcp_http_jsonrpc_and_auth():
+    init = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    )
+    assert init.status_code == 200
+    assert init.json()["result"]["serverInfo"]["name"] == "breakpoint-chaos-mcp"
+
+    listed = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    )
+    tool_names = {t["name"] for t in listed.json()["result"]["tools"]}
+    assert tool_names == {
+        "simulate_promo_exploit",
+        "estimate_financial_exposure",
+        "verify_rule_patch",
+        "calculate_risk_metrics",
+    }
+
+    called = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "calculate_risk_metrics",
+                "arguments": {
+                    "payload": {
+                        "financial_exposure_score": 80,
+                        "exploitability_score": 60,
+                        "impact_scope_score": 50,
+                        "evidence_confidence_score": 90,
+                    }
+                },
+            },
+        },
+    )
+    assert called.status_code == 200
+    assert called.json()["result"]["isError"] is False
+    assert called.json()["result"]["structuredContent"]["brs_score"] == 71.0
+
+    with patch.dict(os.environ, {"BREAKPOINT_MCP_API_KEY": "secret-token-test"}, clear=False):
+        denied = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"},
+        )
+        assert denied.status_code == 401
+        allowed = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"},
+            headers={"Authorization": "Bearer secret-token-test"},
+        )
+        assert allowed.status_code == 200
+
+
+def test_agentarts_client_unconfigured_sse_auth_and_secret_redaction():
+    with patch.dict(
+        os.environ,
+        {"AGENTARTS_RUNTIME_URL": "", "AGENTARTS_API_KEY": ""},
+        clear=False,
+    ):
+        assert runtime_status()["configured"] is False
+        res = client.post(
+            "/api/v1/chaos/attack",
+            json={**MAIN_ATTACK, "execution_mode": "agentarts_cloud"},
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "failed"
+        assert data["error"]["code"] == "AGENTARTS_NOT_CONFIGURED"
+
+    def make_client(handler):
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    env = {
+        "AGENTARTS_RUNTIME_URL": "https://agentarts.example.huaweicloud.com/v1/invocations",
+        "AGENTARTS_API_KEY": "super-secret-key-xyz",
+        "AGENTARTS_AUTH_TYPE": "api_key",
+    }
+    with patch.dict(os.environ, env, clear=False):
+        assert runtime_status()["configured"] is True
+        assert "super-secret-key-xyz" not in json.dumps(runtime_status())
+
+        sse_ok = (
+            'data: {"event":"node_started","data":{"node":"parser"}}\n\n'
+            'data: {"event":"workflow_finished","data":{"status":{"code":1,"desc":"succeeded"},'
+            '"outputs":{"responseContent":"{\\"status\\":\\"completed\\",\\"summary\\":\\"ok\\"}"}}}\n\n'
+        )
+        with make_client(
+            lambda req: httpx.Response(
+                200, text=sse_ok, headers={"content-type": "text/event-stream"}
+            )
+        ) as mock_http:
+            assert invoke_workflow("test", client=mock_http) == {
+                "status": "completed",
+                "summary": "ok",
+            }
+
+        sse_waiting = (
+            'data: {"event":"workflow_finished","data":{"status":{"code":1,"desc":"waiting"}}}\n\n'
+        )
+        with (
+            make_client(
+                lambda req: httpx.Response(
+                    200, text=sse_waiting, headers={"content-type": "text/event-stream"}
+                )
+            ) as mock_http,
+            pytest.raises(AgentArtsClientError) as err_wait,
+        ):
+            invoke_workflow("test", client=mock_http)
+        assert err_wait.value.code == "INVALID_AGENTARTS_RESPONSE"
+
+        with (
+            make_client(lambda req: httpx.Response(401, text="unauthorized")) as mock_http,
+            pytest.raises(AgentArtsClientError) as err_auth,
+        ):
+            invoke_workflow("test", client=mock_http)
+        assert err_auth.value.code == "AGENTARTS_AUTH_ERROR"
+        assert "super-secret-key-xyz" not in err_auth.value.message
+
+        captured = {}
+
+        def studio_handler(req):
+            captured["url"] = str(req.url)
+            captured["session"] = req.headers.get("x-hw-agentarts-session-id")
+            sse_studio = (
+                'data: {"event":"message","content":"{\\"status\\":\\"completed\\","}\n\n'
+                'data: {"event":"message","content":"\\"summary\\":\\"studio-ok\\"}"}\n\n'
+            )
+            return httpx.Response(
+                200, text=sse_studio, headers={"content-type": "text/event-stream"}
+            )
+
+        with (
+            patch.dict(os.environ, {"AGENTARTS_WORKFLOW_VERSION": "1797094207562"}, clear=False),
+            make_client(studio_handler) as mock_http,
+        ):
+            out = invoke_workflow("test", session_id="Promo_Demo_01", client=mock_http)
+            assert out == {"status": "completed", "summary": "studio-ok"}
+            assert "version=1797094207562" in captured["url"]
+            assert captured["session"] == "promo-demo-01"
+
+
+def test_live_http_agentarts_invokeruntime_sse_roundtrip():
+    import socket
+    import threading
+
+    import uvicorn
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(50):
+            try:
+                if httpx.get(f"http://127.0.0.1:{port}/ping", timeout=1.0).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.05)
+
+        env = {
+            "AGENTARTS_RUNTIME_URL": f"http://127.0.0.1:{port}/invocations",
+            "AGENTARTS_API_KEY": "live-e2e-runtime-token",
+            "AGENTARTS_AUTH_TYPE": "api_key",
+            "AGENTARTS_TIMEOUT_SECONDS": "30",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            status = client.get("/api/v1/chaos/runtime/status").json()
+            assert status["agentarts"]["configured"] is True
+            assert status["agentarts"]["endpoint_host"] == f"127.0.0.1:{port}"
+
+            submitted = client.post(
+                "/api/v1/chaos/jobs/attack",
+                json={**MAIN_ATTACK, "execution_mode": "agentarts_cloud"},
+                headers={"X-Caller-Scope": "live-cloud-scope"},
+            ).json()
+            final_job = None
+            for _ in range(80):
+                poll = client.get(
+                    f"/api/v1/chaos/jobs/{submitted['job_id']}",
+                    headers={"X-Caller-Scope": "live-cloud-scope"},
+                ).json()
+                if poll["job_status"] in ("completed", "failed"):
+                    final_job = poll
+                    break
+                time.sleep(0.05)
+            assert final_job is not None
+            assert final_job["job_status"] == "completed"
+            attack = final_job["result"]
+            assert attack["source"] == "AGENTARTS_CLOUD"
+            assert attack["status"] == "completed"
+            assert attack["can_retest"] is True
+            assert len(attack["vulnerabilities"]) == 1
+            assert "live-e2e-runtime-token" not in json.dumps(attack)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

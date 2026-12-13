@@ -6,27 +6,48 @@ const all = query => document.querySelectorAll(query)
 const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const badge = (label, tone = '') => `<span class="badge ${tone}">${escape(label)}</span>`
 const percent = x => Number.isFinite(x) ? `${+(x * 100).toFixed(2)}%` : 'N/A'
-const money = x => Number.isSafeInteger(x) ? `¥${(x / 100).toLocaleString('zh-CN', {minimumFractionDigits: 2})}` : 'N/A'
+const money = x => Number.isSafeInteger(x) ? `¥${(x / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : 'N/A'
 
-export function bind({load, run, retest, reset, download}) {
+export function bind({ load, run, retest, reset, download, selectPreset, refreshRuntime, runBenchmark }) {
   el('load').onclick = () => load()
   el('sandbox').onsubmit = event => {
     event.preventDefault()
     run()
   }
   el('retest').onclick = () => retest()
-  el('mode').onchange = () => reset()
-  el('sandbox').oninput = () => reset()
+  el('run-benchmark').onclick = () => runBenchmark()
+  el('mode').onchange = () => {
+    reset()
+    refreshRuntime()
+  }
+  el('preset').onchange = event => selectPreset(event.target.value)
+  el('sandbox').oninput = event => {
+    if (event.target.id === 'preset') return
+    reset()
+  }
   for (const button of all('[data-format]')) button.onclick = () => download(button.dataset.format)
 }
 
-export function setInput({raw_rule_text, business_params, random_seed}) {
+export function renderPresets(presets, activeId) {
+  const select = el('preset')
+  if (!presets.length) return
+  select.innerHTML = presets.map(item =>
+    `<option value="${escape(item.id)}"${item.id === activeId ? ' selected' : ''}>[${escape(item.category)}] ${escape(item.name)}</option>`
+  ).join('')
+  const current = presets.find(item => item.id === activeId) || presets[0]
+  el('preset-desc').textContent = current?.description || ''
+}
+
+export function setInput({ raw_rule_text, business_params, random_seed, synthetic_state }) {
   el('rules').value = raw_rule_text
   el('amount').value = business_params.average_order_value_cents / 100
   el('cost').value = business_params.cost_ratio_bps / 100
   el('orders').value = business_params.expected_orders
   el('budget').value = business_params.budget_cap_cents / 100
   el('seed').value = random_seed
+  const stateEl = el('synthetic-state')
+  stateEl.value = synthetic_state ? JSON.stringify(synthetic_state, null, 2) : ''
+  el('state-box').open = Boolean(synthetic_state)
 }
 
 function number(id, name, decimal, min = 0, max = Number.MAX_SAFE_INTEGER) {
@@ -42,7 +63,9 @@ function number(id, name, decimal, min = 0, max = Number.MAX_SAFE_INTEGER) {
 }
 
 export function read() {
-  if (el('mode').value === 'api') return { input: null, mode: 'api', base: el('base').value.trim() }
+  const mode = el('mode').value
+  const base = el('base').value.trim()
+  if (mode === 'api') return { input: null, mode, base }
   const raw_rule_text = el('rules').value.trim()
   if (!raw_rule_text) throw new Error('请输入促销规则或加载案例')
   const business_params = {
@@ -51,34 +74,66 @@ export function read() {
     expected_orders: number('orders', '预计单量', false, 1),
     budget_cap_cents: number('budget', '预算上限', true)
   }
-  const input = {scenario_type: 'ecommerce_promo', raw_rule_text, business_params, random_seed: number('seed', '随机种子', false)}
-  return {input, mode: el('mode').value, base: el('base').value.trim()}
+  let synthetic_state = null
+  const rawState = el('synthetic-state').value.trim()
+  if (rawState) {
+    try {
+      const parsed = JSON.parse(rawState)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid')
+      synthetic_state = parsed
+    } catch {
+      el('state-box').open = true
+      el('synthetic-state').focus()
+      throw new Error('合成状态参数必须是合法的 JSON 对象')
+    }
+  }
+  const input = {
+    scenario_type: 'ecommerce_promo',
+    raw_rule_text,
+    business_params,
+    random_seed: number('seed', '随机种子', false)
+  }
+  if (synthetic_state) input.synthetic_state = synthetic_state
+  return { input, mode, base }
 }
 
 function rules(a) {
   if (!a) return ''
   const list = (items, label) => items?.length ? `<h3>${label}</h3>${items.map(t => `<p>${escape(t)}</p>`).join('')}` : ''
-  return `<h3>规则解析</h3>${a.parsed_rules?.map(r => `<p>${badge(r.rule_id)} ${escape(r.text)}</p>`).join('') || '暂无规则'}
-    ${list(a.assumptions, '输入假设')}${list(a.unknowns, '待确认项')}`
+  const kbEntries = a.knowledge && typeof a.knowledge === 'object' ? Object.entries(a.knowledge) : []
+  const kbBlock = kbEntries.length
+    ? `<h3>知识库检索</h3><div class="tag-row">${kbEntries.map(([k, v]) => {
+      const ids = Array.isArray(v) ? v : (v?.accepted || v?.embedded_fallback || [])
+      return badge(`KB-${k}: ${ids.length ? ids.join(',') : '无命中'}`)
+    }).join('')}</div>`
+    : ''
+  return `<h3>规则解析</h3>${a.parsed_rules?.map(r => `<p>${badge(r.rule_id)} ${escape(r.text)}</p>`).join('') || '<p>暂无规则</p>'}
+    ${kbBlock}${list(a.assumptions, '输入假设')}${list(a.unknowns, '待确认项')}`
 }
 
 function finding(v) {
-  const level = {high: '高危', medium: '中危', low: '低危'}[v.severity]
+  const level = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   const proof = v.proof?.tool ? `<details><summary>MCP 计算轨迹 · ${escape(v.proof.tool)}</summary><pre>${escape(JSON.stringify(v.proof, null, 2))}</pre></details>` : ''
-  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')}
+  const gap = v.missing_evidence_code ? badge(v.missing_evidence_code, 'medium') : ''
+  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap}
     <h4>${escape(v.title)}</h4><p>前置条件：${escape(v.precondition)}</p>
-    <ol>${v.steps?.map(s => `<li>${escape(s)}</li>`).join('')}</ol>${proof}</article>`
+    <ol>${v.steps?.map(s => `<li>${escape(s)}</li>`).join('') || ''}</ol>${proof}</article>`
 }
 
 function feed(a, r, verdict) {
   if (!a) return ''
-  const patches = a.blue_patches?.map(p => `<article>${badge(p.target_rule_id)}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins></article>`).join('')
-  const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}</h3>
+  const activePatches = r?.blue_patches?.length ? r.blue_patches : a.blue_patches
+  const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
+  const roundLabel = r?.retry_count != null ? ` · 轮次 ${r.retry_count}/${r.max_rounds ?? 2}` : ''
+  const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}${escape(roundLabel)}</h3>
     <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${escape(r.remaining_vulnerabilities?.length)}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}` : ''
-  return `<p>${escape(a.scenario_id)} · ${escape(a.rule_version)}${r ? ` → ${escape(r.rule_version)}` : ''}</p>
-    ${[a.message, r?.message, a.trace_ref, r?.trace_ref].filter(Boolean).map(s => `<p>${escape(s)}</p>`).join('')}
-    ${summary}<h3>风险证据</h3>${a.vulnerabilities?.map(finding).join('') || '暂无风险条目，不能据此判定安全'}
-    <h3>补丁 Diff</h3>${patches || '暂无可应用补丁'}`
+  const errorBox = (r?.error || a.error) ? `<article class="high"><strong>${escape((r?.error || a.error).code)}</strong><p>${escape((r?.error || a.error).message || '流程终止或转人工复核')}</p></article>` : ''
+  const candidates = a.candidates?.length ? `<h3>候选风险（未证实）</h3>${a.candidates.map(finding).join('')}` : ''
+  const metaTags = [a.source, a.scenario_id, `${a.rule_version}${r ? ` → ${r.rule_version}` : ''}`, a.trace_ref].filter(Boolean)
+  return `<div class="tag-row">${metaTags.map(t => badge(t)).join('')}</div>
+    ${errorBox}${[a.message, r?.message].filter(Boolean).map(s => `<p>${escape(s)}</p>`).join('')}
+    ${summary}<h3>已验证漏洞证据</h3>${a.vulnerabilities?.map(finding).join('') || '<p>暂无已证实漏洞，不能据此判定安全</p>'}
+    ${candidates}<h3>补丁 Diff</h3>${patches || '<p>暂无可应用补丁</p>'}`
 }
 
 function curve(before = [], after = []) {
@@ -94,15 +149,21 @@ function curve(before = [], after = []) {
 
 function metrics(a, r) {
   const row = (title, before, after) => `<div class="row"><span>${title}</span><b>${escape(before)}</b><b>${escape(after)}</b></div>`
-  const parts = {exposure: '资金敞口 35%', exploitability: '可利用性 25%', impact: '影响范围 20%', confidence: '证据可信度 20%'}
+  const parts = { exposure: '资金敞口 35%', exploitability: '可利用性 25%', impact: '影响范围 20%', confidence: '证据可信度 20%' }
   const reduction = a?.max_loss_before_cents > 0 && r?.max_loss_after_cents != null ? r.exposure_reduction_rate : null
+  const bpsText = r?.exposure_reduction_bps != null ? `${r.exposure_reduction_bps} bps` : 'N/A'
+  const tools = [...(a?.tool_calls || []), ...(r?.tool_calls || [])]
+  const ledger = tools.length
+    ? `<details><summary>确定性工具调用记录（${tools.length}）</summary><div class="tag-row">${tools.map(t => badge(`${t.tool}: ${t.status}`, t.status === 'ok' ? 'good' : 'medium')).join('')}</div></details>`
+    : ''
   return `${row('BRS 风险分', '补丁前', '补丁后')}${row('总分 / 100', a?.brs_score_before, r?.brs_score_after)}
     <details><summary>分项与权重</summary>${Object.entries(parts).map(([key, name]) => row(name, a?.brs_components_before?.[key], r?.brs_components_after?.[key])).join('')}</details>
-    <h3>模拟资金敞口</h3><p>按参数估算，不代表实际损失</p>
+    <h3>模拟资金敞口</h3><p>${escape(a?.disclaimer || '按参数估算，不代表实际损失')}</p>
     ${curve(a?.hourly_loss_curve_before ?? [], r?.hourly_loss_curve_after ?? [])}
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
-    <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
-    ${r ? `<p>正常样本保留 ${escape(r.normal_user_scenarios_preserved)} / ${escape(r.normal_user_scenarios_total)} · MVP 阈值 80%</p>` : ''}`
+    <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
+    ${r ? `<p>正常样本保留 ${escape(r.normal_user_scenarios_preserved)} / ${escape(r.normal_user_scenarios_total)} · MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}</p>` : ''}
+    ${ledger}`
 }
 
 function renderApi(input, a, r) {
@@ -118,30 +179,105 @@ function renderApi(input, a, r) {
     (exposure ? `<details><summary>每小时峰值（分）</summary>${block('小时序列')}</details>` : '')
 }
 
-export function render({mode, input, attack: a, retest: r, error, progress}) {
+function renderStages(mode, a, r) {
+  const activeStages = r?.stage_statuses || a?.stage_statuses
+  if (activeStages?.length) {
+    el('stages').innerHTML = activeStages.map((s, i) => `<li class="${escape(s.status)}"><b>${i + 1}</b>${escape(s.name)}</li>`).join('')
+    return
+  }
+  const isApi = mode === 'api'
+  const steps = isApi ? ['主案例', '金额计算', '证据状态', '样例补丁', '回归复测'] : ['规则解析', '红军攻击', '裁判裁决', '蓝军补丁', '回归复测']
+  const reached = isApi
+    ? [true, a, a, a, r]
+    : [a?.parsed_rules?.length, a?.vulnerabilities?.length || a?.candidates?.length, a?.vulnerabilities?.some(v => v.status === 'verified'), a?.blue_patches?.length, r]
+  el('stages').innerHTML = steps.map((s, i) => `<li class="${reached[i] ? 'done' : ''}"><b>${i + 1}</b>${s}</li>`).join('')
+}
+
+export function renderRuntimeBadge(mode, runtimeInfo) {
+  const node = el('runtime-badge')
+  if (mode === 'mock') {
+    node.textContent = '离线 Mock'
+    node.className = 'badge medium'
+    return
+  }
+  if (!runtimeInfo) {
+    node.textContent = '后端待连接'
+    node.className = 'badge medium'
+    return
+  }
+  if (mode === 'agentarts') {
+    if (runtimeInfo.agentarts?.configured) {
+      node.textContent = `AgentArts 已配置 (${runtimeInfo.agentarts.endpoint_host})`
+      node.className = 'badge good'
+    } else {
+      node.textContent = 'AgentArts 凭证未配置（仅服务端管理）'
+      node.className = 'badge medium'
+    }
+    return
+  }
+  node.textContent = `MCP 引擎就绪 · ${runtimeInfo.local_mcp?.engine || '0.1.0'}`
+  node.className = 'badge good'
+}
+
+function renderBenchmark(data) {
+  if (!data) return '<p>点击「运行全套基准」验证全部 13 组预置案例的 §7.2 核心指标与可复现性。</p>'
+  const m = data.metrics
+  const rows = data.cases.map(c => `<p>${badge(c.category)} ${escape(c.id)} · ${escape(c.retest_status === 'not_run' ? c.attack_status : c.retest_status)}${c.error_code ? ` (${escape(c.error_code)})` : ''}</p>`).join('')
+  return `<div class="pair"><span>证据完整率<b>${percent(m.evidence_completeness_rate)}</b><small>${m.evidence_complete_count}/${m.verified_total}</small></span><span>回归通过率<b>${percent(m.regression_pass_rate)}</b><small>${m.regression_passed_count}/${m.patchable_total}</small></span></div>
+    <p>漏洞复现率 ${percent(m.reproduction_rate)}（${m.verified_total}/${m.total_findings}） · 最低 UX ${percent(m.min_ux_preservation_score)} · 可复现性 ${m.reproducibility_verified ? badge('一致', 'good') : badge('异常', 'high')}</p>
+    <details><summary>展开 ${data.preset_count} 组基准明细</summary>${rows}</details>`
+}
+
+export function render({ mode, input, attack: a, retest: r, error, progress, runtimeInfo, benchmark }) {
   const busy = Boolean(progress)
-  const mock = mode === 'mock'
-  const review = (r ?? a)?.status === 'needs_review' || (!mock && r && !r.result.retest_passed)
-  const verdict = review ? '需人工复核' : !mock && r ? '复测通过' : {passed: '复测通过', failed: '复测未通过', needs_review: '需人工复核'}[r?.retest_status]
+  const isApi = mode === 'api'
+  const isMock = mode === 'mock'
+  const isCloud = mode === 'agentarts'
+  const review = (r ?? a)?.status === 'needs_review' || (isApi && r && !r.result.retest_passed)
+  const failed = (r ?? a)?.status === 'failed'
+  const verdict = failed ? '执行阻断' : review ? '需人工复核' : isApi && r ? '复测通过' : { passed: '复测通过', failed: '复测未通过', needs_review: '需人工复核' }[r?.retest_status]
   const status = progress || (error ? '执行失败' : verdict || (a ? '评估完成' : '待启动'))
-  el('notice').textContent = mock ? 'Mock 模拟 · 固定演示数据，未调用真实服务' : '后端 API · 确定性计算，未调用 AgentArts'
-  el('endpoint').hidden = el('fixed').hidden = mock
-  el('editable').hidden = el('load').hidden = !mock
+  const notices = {
+    chaos: '本地真实 MCP + 五角色编排 · 支持全部 18 项攻击与两轮有界复测',
+    agentarts: '华为云 AgentArts 云端工作流 · 经后端桥接异步调用，密钥不入浏览器',
+    api: '同步计算 API v1 · 确定性固定主案例',
+    mock: 'Mock 模拟 · 固定演示数据，未调用真实服务'
+  }
+  el('notice').textContent = notices[mode] || ''
+  renderRuntimeBadge(mode, runtimeInfo)
+  el('endpoint').hidden = isMock
+  el('fixed').hidden = !isApi
+  el('editable').hidden = isApi
+  el('preset-wrap').hidden = el('preset-desc').hidden = isApi || isMock
+  el('benchmark-wrap').hidden = isApi || isMock
+  el('benchmark').innerHTML = isApi || isMock ? '' : renderBenchmark(benchmark)
+  el('load').hidden = isApi
+  el('state-box').hidden = isApi || isMock
   el('status').textContent = status
-  el('status').className = `badge ${error ? 'high' : busy ? '' : review || verdict === '复测未通过' ? 'medium' : a ? 'good' : ''}`
+  el('status').className = `badge ${error || failed ? 'high' : busy ? '' : review || verdict === '复测未通过' ? 'medium' : a ? 'good' : ''}`
   el('error').hidden = !error
   el('error').textContent = error || ''
   for (const control of all('select, input, textarea, button')) control.disabled = busy
   for (const button of all('[data-format]')) button.disabled = !a || busy
-  el('retest').hidden = a?.status !== 'completed' || (mock ? !a.blue_patches?.length : a.evidence_status !== 'verified') || Boolean(r)
+  const canRound1 = isApi
+    ? (a?.status === 'completed' && a.evidence_status === 'verified' && !r)
+    : isMock
+      ? (a?.status === 'completed' && Boolean(a.blue_patches?.length) && !r)
+      : (Boolean(a?.can_retest) && !r)
+  const canRound2 = !isApi && !isMock && Boolean(r?.can_retry)
+  const retestBtn = el('retest')
+  retestBtn.hidden = !(canRound1 || canRound2)
+  retestBtn.textContent = canRound2 ? '应用第 2 轮增强补丁并复测' : '应用补丁并复测'
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
-  el('hint').textContent = busy ? '正在等待评估结果' : error ? '请检查提示后重新启动' : '确认规则与参数后启动，查看风险证据和修补建议。'
-  const steps = !mock ? ['主案例', '金额计算', '证据状态', '样例补丁', '回归复测'] : ['规则解析', '风险识别', '证据裁决', '补丁建议', '回归复测']
-  const reached = !mock ? [true, a, a, a, r] : [a?.parsed_rules?.length, a?.vulnerabilities?.length, a?.vulnerabilities?.some(v => v.status === 'verified'), a?.blue_patches?.length, r]
-  el('stages').innerHTML = steps.map((s, i) => `<li class="${reached[i] ? 'done' : ''}"><b>${i + 1}</b>${s}</li>`).join('')
-  el('parsed').innerHTML = mock ? rules(a) : ''
-  if (!mock) return renderApi(input, a, r)
+  el('hint').textContent = busy
+    ? (isCloud ? '正在通过后端桥接异步调用 AgentArts 云端工作流' : '正在执行确定性算账与攻防评估')
+    : error
+      ? '请检查提示后重新启动'
+      : '选择预置场景或自定义规则与参数后启动攻防。'
+  renderStages(mode, a, r)
+  el('parsed').innerHTML = isApi ? '' : rules(a)
+  if (isApi) return renderApi(input, a, r)
   el('feed').innerHTML = feed(a, r, verdict)
   el('metrics').innerHTML = metrics(a, r)
 }

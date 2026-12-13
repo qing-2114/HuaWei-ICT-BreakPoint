@@ -396,6 +396,9 @@
                     ],
                     "additionalProperties": false,
                     "properties": {
+                      "cumulative": {
+                        "const": true
+                      },
                       "recalculate_or_claw_back_benefit": {
                         "type": "boolean"
                       }
@@ -664,6 +667,9 @@
                   ],
                   "additionalProperties": false,
                   "properties": {
+                    "cumulative": {
+                      "const": true
+                    },
                     "recalculate_or_claw_back_benefit": {
                       "type": "boolean"
                     }
@@ -1150,6 +1156,9 @@
                 ],
                 "additionalProperties": false,
                 "properties": {
+                  "cumulative": {
+                    "const": true
+                  },
                   "recalculate_or_claw_back_benefit": {
                     "type": "boolean"
                   }

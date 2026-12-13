@@ -5,10 +5,10 @@ const line = s => String(value(s)).replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}[\]
 const list = (items, render = line) => items?.length ? items.map(v => `- ${render(v)}`).join('\n') : '无记录'
 
 function finding(v) {
-  const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity]
+  const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   return `${line(v.rule_id)} · ${severity} · ${v.status === 'verified' ? '已验证' : '候选风险'}：${line(v.title)}
   - 前置条件：${line(v.precondition)}
-  - 步骤：${v.steps.map(line).join(' → ') || 'N/A'}
+  - 步骤：${(v.steps || []).map(line).join(' → ') || 'N/A'}
   - MCP 证据：${line(v.proof?.tool)}，输入 ${line(JSON.stringify(v.proof?.input))}，输出 ${line(JSON.stringify(v.proof?.output))}`
 }
 
@@ -22,9 +22,15 @@ export function markdown({ mode, input, attack, retest, error }) {
   const p = input.business_params
   const verdict = r.status === 'needs_review' ? '需人工复核' : { passed: '通过', failed: '未通过', needs_review: '需人工复核' }[r.retest_status] ?? '未复测'
   const rate = a.max_loss_before_cents > 0 && r.max_loss_after_cents != null ? r.exposure_reduction_rate : null
+  const sourceLabel = mode === 'mock'
+    ? 'Mock 模拟数据，非真实验证'
+    : mode === 'agentarts'
+      ? `华为云 AgentArts（${line(a.source || 'AGENTARTS_CLOUD')}）`
+      : `本地真实 MCP 工作流（${line(a.source || 'LOCAL_REAL_MCP')}）`
+  const patches = r.blue_patches?.length ? r.blue_patches : a.blue_patches
   return `# BreakPoint 促销规则评估报告
 
-数据源：${mode === 'mock' ? 'Mock 模拟数据，非真实验证' : '后端 API'}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
+数据源：${sourceLabel}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
 
 场景：${line(a.scenario_id)} ｜ 规则版本：${line(a.rule_version)} → ${line(r.rule_version)} ｜ Trace：${line(a.trace_ref)} → ${line(r.trace_ref)}
 
@@ -40,13 +46,17 @@ ${list(a.parsed_rules, rule => `${line(rule.rule_id)}：${line(rule.text)}`)}
 
 未知项：${a.unknowns?.map(line).join('；') || '无记录'}
 
-## 风险与证据（${a.status === 'completed' ? '评估完成' : '需人工复核'}）
+## 已验证漏洞与证据（${a.status === 'completed' ? '评估完成' : a.status === 'failed' ? '执行阻断' : '需人工复核'}）
 
 ${list(a.vulnerabilities, finding)}
 
+## 候选风险（未证实）
+
+${list(a.candidates, finding)}
+
 ## 补丁 Diff
 
-${list(a.blue_patches, patch => `${line(patch.target_rule_id)}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
+${list(patches, patch => `${line(patch.target_rule_id)}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
 
 ## 复测：${verdict}
 
@@ -54,13 +64,13 @@ ${line(r.retest_summary)}
 
 - BRS：${value(a.brs_score_before)} → ${value(r.brs_score_after)}
 - BRS 分项：${line(JSON.stringify(a.brs_components_before))} → ${line(JSON.stringify(r.brs_components_after))}
-- 模拟敞口：${money(a.max_loss_before_cents)} → ${money(r.max_loss_after_cents)}，收敛率 ${percent(rate)}
+- 模拟敞口：${money(a.max_loss_before_cents)} → ${money(r.max_loss_after_cents)}，收敛率 ${percent(rate)}，精确基点 ${line(r.exposure_reduction_bps)}
 - 小时序列（分）：${value(a.hourly_loss_curve_before?.join(', '))} → ${value(r.hourly_loss_curve_after?.join(', '))}
-- 正常用户保留度：${percent(r.ux_preservation_score)}（${value(r.normal_user_scenarios_preserved)}/${value(r.normal_user_scenarios_total)}，MVP 阈值 80%）
+- 正常用户保留度：${percent(r.ux_preservation_score)}（${value(r.normal_user_scenarios_preserved)}/${value(r.normal_user_scenarios_total)}，MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}）
 
 ## 未完成项与剩余风险
 
-${[error, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean).map(line).join('；') || '无额外说明'}
+${[error, a.error?.code, r.error?.code, a.message, r.message, !retest && '尚无复测结果'].filter(Boolean).map(line).join('；') || '无额外说明'}
 
 ${r.remaining_vulnerabilities == null ? '剩余风险待确认' : list(r.remaining_vulnerabilities, finding)}
 `
@@ -73,14 +83,17 @@ export function apiSections(input, attack, retest) {
   const e = a?.exposure
   const p = e?.simulation_parameters ?? input?.exposure
   const rules = c.promotion_rules.map(rule => {
-    const labels = { threshold_off: `满 ${money(rule.threshold)} 减 ${money(rule.discount)}`,
-      member_rate: `会员按 ${percent(rule.rate_bps / 10000)} 结算`, coupon: `${money(rule.amount)} 优惠券${rule.stackable ? '可叠加' : '不叠加'}` }
+    const labels = {
+      threshold_off: `满 ${money(rule.threshold)} 减 ${money(rule.discount)}`,
+      member_rate: `会员按 ${percent(rule.rate_bps / 10000)} 结算`,
+      coupon: `${money(rule.amount)} 优惠券${rule.stackable ? '可叠加' : '不叠加'}`
+    }
     return `${rule.rule_id} · ${labels[rule.type]}`
   })
   return {
     固定主案例: ['后端 API · 确定性计算，未调用 AgentArts。仅支持预设的部分退货案例。',
       `${input.scenario_id} · ${input.rule_version} · 退回 ${c.refund_sku}`,
-        ...c.items.map(i => `${i.sku} · ${money(i.unit_price)} × ${i.quantity}，单件成本 ${money(i.cost)}`), ...rules],
+      ...c.items.map(i => `${i.sku} · ${money(i.unit_price)} × ${i.quantity}，单件成本 ${money(i.cost)}`), ...rules],
     模拟参数: p ? [`单笔假设损失 ${money(p.loss_per_order_cents)}，与计算结果独立`,
       `${p.expected_orders} 单 · ${p.time_horizon_hours} 小时 · ${p.simulation_runs} 次模拟`,
       `难度 ${p.exploit_difficulty} · 预算上限 ${p.has_budget_cap ? money(p.budget_cap_cents) : '未设'} · 种子 ${p.random_seed}`,

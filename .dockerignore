@@ -1,0 +1,14 @@
+.git
+.venv
+.ruff_cache
+.pytest_cache
+__pycache__
+*.pyc
+frontend/node_modules
+frontend/test-results
+frontend/playwright-report
+.env
+.env.*
+!.env.example
+最新审查报告.md
+最新审核报告.md

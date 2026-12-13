@@ -1,11 +1,13 @@
-"""Check the private/public boundary and five replayable UI exchanges."""
 import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
 
 from agentarts.contracts.validation import (
-    loads, validate, validate_attack_response, validate_retest_response,
+    loads,
+    validate,
+    validate_attack_response,
+    validate_retest_response,
 )
 from agentarts.workflow.api import MAX_SAFE_INTEGER, frontend, http_response, project, serialize_bps
 from agentarts.workflow.metrics_validator import reduction
@@ -40,22 +42,27 @@ def exchange(action, report):
     if action == "attack":
         request = report["request_snapshot"]
     else:
-        # Match frontend/src/main.js. Only the first proposed patch may be
-        # submitted from the UI. The second round belongs to the workflow.
         first = project(report, "attack")
-        request = dict(scenario_id=first["scenario_id"], original_rule_version=first["rule_version"],
-                       random_seed=first["random_seed"], patches=[
-                           {k: row[k] for k in ("target_rule_id", "after_text")}
-                           for row in first["blue_patches"]])
+        request = {
+            "scenario_id": first["scenario_id"],
+            "original_rule_version": first["rule_version"],
+            "random_seed": first["random_seed"],
+            "patches": [
+                {k: row[k] for k in ("target_rule_id", "after_text")}
+                for row in first["blue_patches"]
+            ],
+        }
     validate(action + "_request", request)
-    return dict(action=action, request=request, response=frontend(report, action))
+    return {"action": action, "request": request, "response": frontend(report, action)}
 
 
 class FrontendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.reports = scenarios()
-        cls.cases = {path.stem: loads(path.read_text(encoding="utf-8")) for path in EXAMPLES.glob("*.json")}
+        cls.cases = {
+            path.stem: loads(path.read_text(encoding="utf-8")) for path in EXAMPLES.glob("*.json")
+        }
 
     def test_five_exchanges_replay_contract_and_stay_private(self):
         self.assertEqual(len(self.cases), 5)
@@ -65,10 +72,14 @@ class FrontendTests(unittest.TestCase):
                 fixture = self.cases[name]
                 self.assertEqual(fixture, exchange(action, report))
                 body = fixture["response"]
-                self.assertEqual((body["scenario_id"], body["random_seed"]), ("promo-demo-001", 20261212))
+                self.assertEqual(
+                    (body["scenario_id"], body["random_seed"]), ("promo-demo-001", 20261212)
+                )
                 self.assertIn("模拟估算", body["disclaimer"])
                 self.assertIn("trace_ref", body)
-                self.assertFalse({"trace", "request_snapshot", "rounds", "simulations"} & body.keys())
+                self.assertFalse(
+                    {"trace", "request_snapshot", "rounds", "simulations"} & body.keys()
+                )
                 self.assertNotIn("private diagnostic", json.dumps(body))
                 self.assertNotIn('"N/A"', json.dumps(body))
                 self.assertEqual(body["source"], report["source"])
@@ -76,8 +87,6 @@ class FrontendTests(unittest.TestCase):
                 self.assertTrue(body["tool_calls"])
 
     def test_attack_is_frozen_before_future_retest(self):
-        # Even with equal scene IDs, seeds and actions the two cost bases
-        # cannot be substituted for one another when resuming a workflow.
         attack = project(self.reports["attack_completed"][1], "attack")
         changed = project(self.reports["retest_max_retry_exceeded"][1], "retest")
         with self.assertRaises(ValueError):
@@ -88,14 +97,26 @@ class FrontendTests(unittest.TestCase):
             validate_attack_response(first)
             validate_retest_response(project(report, "retest"), attack=first)
             body = frontend(report, "attack")
-            self.assertEqual((body["status"], body["rule_version"], body["error"]), ("completed", "v1", None))
+            self.assertEqual(
+                (body["status"], body["rule_version"], body["error"]), ("completed", "v1", None)
+            )
             self.assertEqual([p["operation"] for p in body["blue_patches"]], ["recalculate_refund"])
-            future = {"patch_version", "normal_user_scenarios_preserved", "ux_preservation_score",
-                      "verification", "retest_status", "max_loss_after_cents", "retry_count", "rounds"}
+            future = {
+                "patch_version",
+                "normal_user_scenarios_preserved",
+                "ux_preservation_score",
+                "verification",
+                "retest_status",
+                "max_loss_after_cents",
+                "retry_count",
+                "rounds",
+            }
             self.assertFalse(future.intersection(body))
             self.assertNotIn(VERIFY, [call["tool"] for call in body["tool_calls"]])
-            self.assertEqual(self.cases[key]["request"]["patches"], [
-                dict(target_rule_id="R4", after_text=body["blue_patches"][0]["after_text"])])
+            self.assertEqual(
+                self.cases[key]["request"]["patches"],
+                [{"target_rule_id": "R4", "after_text": body["blue_patches"][0]["after_text"]}],
+            )
 
     def test_real_reference_amounts_and_step_binding(self):
         before = self.cases["attack_completed"]["response"]
@@ -104,11 +125,15 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(before["candidates"], [])
         self.assertEqual(len(before["vulnerabilities"]), 1)
         row = before["vulnerabilities"][0]
-        self.assertEqual((row["rule_id"], row["status"], row["proof"]["tool"]), ("R4", "verified", SIMULATE))
+        self.assertEqual(
+            (row["rule_id"], row["status"], row["proof"]["tool"]), ("R4", "verified", SIMULATE)
+        )
         self.assertEqual(row["proof"]["input"], before["attack_plans"][0][SIMULATE])
         self.assertEqual(row["proof"]["output"]["final_paid_cents"], 26800)
-        self.assertEqual(before["brs_components_before"],
-                         dict(exposure=80, exploitability=60, impact=50, confidence=90))
+        self.assertEqual(
+            before["brs_components_before"],
+            {"exposure": 80, "exploitability": 60, "impact": 50, "confidence": 90},
+        )
         self.assertEqual(before["brs_score_before"], 71)
         self.assertEqual(before["max_loss_before_cents"], 8764800)
         self.assertEqual(before["hourly_loss_curve_before"][-1], 8764800)
@@ -134,15 +159,17 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual((after["retry_count"], after["rule_version"]), (2, "v3"))
         self.assertEqual(after["post_patch_loss_cents"], 1200)
         self.assertFalse(after["patch_effective"])
-        row, = after["remaining_vulnerabilities"]
+        (row,) = after["remaining_vulnerabilities"]
         self.assertEqual((row["status"], row["severity"]), ("verified", "high"))
         self.assertEqual(row["proof"]["output"]["merchant_loss_cents"], 1200)
         self.assertEqual(row["proof"]["output"]["exploit_gain_cents"], 0)
         self.assertTrue(row["proof"]["input"]["refund_policy"]["recalculate_or_claw_back_benefit"])
 
     def test_faults_never_render_verified_findings(self):
-        for name, status, code in (("attack_mcp_timeout", "failed", "MCP_TIMEOUT"),
-                                   ("attack_unverified_risk", "needs_review", "UNVERIFIED_RISK")):
+        for name, status, code in (
+            ("attack_mcp_timeout", "failed", "MCP_TIMEOUT"),
+            ("attack_unverified_risk", "needs_review", "UNVERIFIED_RISK"),
+        ):
             body = self.cases[name]["response"]
             self.assertEqual(body["source"], "LOCAL_TEST_HARNESS_ONLY")
             self.assertEqual((body["status"], body["error"]["code"]), (status, code))

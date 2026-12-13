@@ -1,11 +1,20 @@
-"""Offline contract checks for the three synthetic AgentArts precheck cases."""
 import argparse
 import json
 from pathlib import Path
 
-KEYS = set("status parsed_rules missing_fields assumptions candidates vulnerabilities blue_patches retest_status reason".split())
-TYPES = set("threshold_off member_rate coupon refund limit budget other".split())
-MISSING = set("stacking_policy stacking_order refund_recalculation user_limit budget_cap".split())
+KEYS = {
+    "status",
+    "parsed_rules",
+    "missing_fields",
+    "assumptions",
+    "candidates",
+    "vulnerabilities",
+    "blue_patches",
+    "retest_status",
+    "reason",
+}
+TYPES = {"threshold_off", "member_rate", "coupon", "refund", "limit", "budget", "other"}
+MISSING = {"stacking_policy", "stacking_order", "refund_recalculation", "user_limit", "budget_cap"}
 
 
 def require(condition, message):
@@ -26,10 +35,15 @@ def check(case, query, result):
     require(result["retest_status"] == "not_run", "预检阶段不能声称已复测")
     rules, gaps, tests = (result[k] for k in ("parsed_rules", "missing_fields", "candidates"))
     if case == "invalid":
-        require((result["status"], result["reason"]) == ("failed", "NO_PROMO_RULE"), "无效输入应拒绝")
+        require(
+            (result["status"], result["reason"]) == ("failed", "NO_PROMO_RULE"), "无效输入应拒绝"
+        )
         require(not (rules or tests or gaps), "无效输入应返回空集合")
         return
-    require((result["status"], result["reason"]) == ("needs_review", "MCP_NOT_CONNECTED"), "缺少证据，应交复核")
+    require(
+        (result["status"], result["reason"]) == ("needs_review", "MCP_NOT_CONNECTED"),
+        "缺少证据，应交复核",
+    )
     require(rules and len(tests) <= 3, "缺少规则或候选测试过多")
     require(all(text(x) and x in MISSING for x in gaps), "未知缺项")
     if case == "mixed":
@@ -44,11 +58,16 @@ def check(case, query, result):
         pos = query.index(rule["text"], pos) + len(rule["text"])
         ids.add(rule["rule_id"])
     for test in tests:
-        require(isinstance(test, dict) and set(test) == {"rule_ids", "question", "steps", "status"}, "测试字段错误")
+        require(
+            isinstance(test, dict) and set(test) == {"rule_ids", "question", "steps", "status"},
+            "测试字段错误",
+        )
         refs, steps = test["rule_ids"], test["steps"]
         require(test["status"] == "unverified" and text(test["question"]), "候选状态或问题错误")
         require(isinstance(refs, list) and refs and set(refs) <= ids, "无效规则引用")
-        require(isinstance(steps, list) and len(steps) >= 2 and all(map(text, steps)), "缺少对照步骤")
+        require(
+            isinstance(steps, list) and len(steps) >= 2 and all(map(text, steps)), "缺少对照步骤"
+        )
 
 
 if __name__ == "__main__":
@@ -59,11 +78,15 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.output and not args.case:
         parser.error("--output 需要 --case")
-    require(sorted(r["case"] for r in runs) == ["explicit", "invalid", "mixed"], "缺少案例或案例重复")
+    require(
+        sorted(r["case"] for r in runs) == ["explicit", "invalid", "mixed"], "缺少案例或案例重复"
+    )
     for run in runs:
         name = run["case"]
         if args.case and args.case != name:
             continue
-        output = json.loads(args.output.read_text(encoding="utf-8")) if args.output else run["output"]
+        output = (
+            json.loads(args.output.read_text(encoding="utf-8")) if args.output else run["output"]
+        )
         check(name, run["query"], output)
         print(f"{name} OK")
