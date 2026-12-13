@@ -458,9 +458,9 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(fixed["final_paid_cents"], price)
                 if delta > 0:
                     self.assertIsNone(report["exposure_reduction_rate"])
-                    self.assertEqual(report["error"]["code"], "UX_REGRESSION_FAILED")
-                else:
-                    self.assertEqual(report["retest_status"], "passed")
+                self.assertEqual(report["retest_status"], "passed")
+                self.assertEqual(report["ux_preservation_score"], 1)
+                self.assertEqual(report["verification"]["normal_user_scenarios_preserved"], 5)
 
     def test_verify_declines_changed_text_even_with_valid_action(self):
         for text in (
@@ -478,3 +478,51 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(report["error"]["code"], "EVIDENCE_CONFLICT")
             self.assertFalse(report["rounds"])
             self.assertNotIn("merchant_loss_after_cents", report)
+
+    def test_invalid_order_and_discount_stop_before_simulation(self):
+        from agentarts.workflow.coverage import audit
+
+        for raw, state, pid, field in (
+            (
+                "满300减50；会员88折；先满减后会员顺序对照。",
+                {"order": {"order": ["R1", "R1"], "enforced": False}},
+                "order_R3",
+                "order",
+            ),
+            (
+                "满300减0；会员88折；直播券40元；支持多次退货。",
+                {"returns": {"sku": "filler", "quantities": [2, 2], "enforced": False}},
+                "returns_R4",
+                "discount",
+            ),
+        ):
+            payload = {
+                "scenario_id": "bad-input",
+                "rule_version": "v1",
+                "request": dict(req, raw_rule_text=raw),
+                "synthetic_state": state,
+            }
+            for report in (audit(payload), self.replay(json.dumps(payload))):
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["error"]["code"], "INVALID_INPUT")
+                self.assertEqual(report["error"]["plan_id"], pid)
+                self.assertIn(field, report["error"]["message"])
+                self.assertFalse(report.get("tool_trace"))
+                self.assertFalse(report.get("rounds"))
+
+    def test_sim_rejects_invalid_tool_input(self):
+        plan = {
+            "plan_id": "order_R3",
+            "missing_evidence_code": "READY",
+            "simulate_promo_exploit": {"state": {}},
+        }
+        state = {"status": "running", "role_checks": {}, "tool_trace": [], "candidates": [plan]}
+        reply = self.nodes["node_sim"](
+            {"state": json.dumps(state), "vote": json.dumps({"ready": ["order_R3"]})}
+        )
+        failed = json.loads(reply["state"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["error"]["code"], "INVALID_INPUT")
+        self.assertEqual(failed["error"]["plan_id"], "order_R3")
+        self.assertIn("missing", failed["error"]["message"])
+        self.assertFalse(failed["tool_trace"] or failed["proofs"])

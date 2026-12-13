@@ -10,7 +10,7 @@ function finding(v) {
   const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   const planNote = v.plan_id ? ` [${line(v.plan_id)}]` : ''
   const evWarn = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input) ? '（缺少复算输入）' : ''
-  return `${line(v.rule_id)}${planNote} · ${severity} · ${v.status === 'verified' ? '已验证' : '候选风险'}${evWarn}：${line(v.title)}
+  return `${line(v.rule_id)}${planNote} · ${severity} · ${v.status === 'conflict' ? '证据冲突' : v.status === 'verified' ? '已验证' : '候选风险'}${evWarn}：${line(v.title)}
   - 前置条件：${line(v.precondition)}
   - 步骤：${(v.steps || []).map(line).join(' → ') || 'N/A'}
   - MCP 证据：${line(v.proof?.tool)}，输入 ${line(JSON.stringify(v.proof?.input))}，输出 ${line(JSON.stringify(v.proof?.output))}`
@@ -32,7 +32,7 @@ export function markdown(state) {
     : mode === 'agentarts'
       ? `华为云 AgentArts（${line(a.source || 'AGENTARTS_CLOUD')}）`
       : `本地真实 MCP 工作流（${line(a.source || 'LOCAL_REAL_MCP')}）`
-  const patches = r.blue_patches?.length ? r.blue_patches : a.blue_patches
+  const patches = r.rounds?.at(-1)?.patches ?? a.blue_patches
   return `# BreakPoint 促销规则评估报告
 
 数据源：${sourceLabel}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
@@ -51,7 +51,7 @@ ${list(a.parsed_rules, rule => `${line(rule.rule_id)}：${line(rule.text)}`)}
 
 未知项：${a.unknowns?.map(line).join('；') || '无记录'}
 
-## 已验证漏洞与证据（${a.status === 'completed' ? '评估完成' : a.status === 'failed' ? '执行阻断' : '需人工复核'}）
+## ${a.error?.code === 'EVIDENCE_CONFLICT' ? '冲突证据待复核' : '已验证漏洞与证据'}（${a.status === 'completed' ? '评估完成' : a.status === 'failed' ? '执行阻断' : '需人工复核'}）
 
 ${list(a.vulnerabilities, finding)}
 
@@ -62,6 +62,8 @@ ${list(a.candidates, finding)}
 ## 补丁 Diff
 
 ${list(patches, patch => `${line(patch.target_rule_id)}${patch.plan_id ? ` [${line(patch.plan_id)}]` : ''}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
+
+${r.next_patches?.length ? '## 下一轮建议（尚未复测）\n\n' + list(r.next_patches, p => line(p.plan_id + ' · ' + p.after_text)) : ''}
 
 ## 复测：${verdict}${r.retest_mode === 'cloud_verified_replay' ? '（查看已完成复测）' : ''}
 

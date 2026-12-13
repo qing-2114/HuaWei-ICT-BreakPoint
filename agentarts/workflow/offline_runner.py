@@ -319,7 +319,7 @@ class _Run:
             out.update(
                 patch_version=version, retest_status="failed", retest_summary="本轮复测未通过"
             )
-            active = not (
+            active = blue["blue_patches"][0]["operation"] != "retain_refund" and not (
                 isinstance(self.transport, PatchActivationFault)
                 and self.round in self.transport.rounds
             )

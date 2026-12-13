@@ -3,7 +3,7 @@ import re
 from copy import deepcopy
 
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
-from breakpoint_mcp.risk import estimate_financial_exposure
+from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
 
 class EvidenceConflict(ValueError):
@@ -130,7 +130,83 @@ def scenario_plans(workflow):
     return parser["parsed_rules"], plans
 
 
-def confirm_attack(attack, workflow):
+def compute_brs_components(max_loss_cents, budget_cap_cents, verified_count, total_plans):
+    if max_loss_cents is None or total_plans <= 0:
+        return None, None
+    cap = max(budget_cap_cents, 1)
+    exposure = min(100, round(max_loss_cents * 100 / cap)) if max_loss_cents > 0 else 0
+    exploitability = min(100, 30 + verified_count * 35) if verified_count > 0 else 0
+    scope = min(100, 25 + total_plans * 15) if verified_count > 0 else 10
+    confidence = 90 if verified_count > 0 else 40
+    metrics = calculate_risk_metrics(
+        {
+            "financial_exposure_score": exposure,
+            "exploitability_score": exploitability,
+            "impact_scope_score": scope,
+            "evidence_confidence_score": confidence,
+        }
+    )
+    return metrics["brs_score"], {
+        "exposure": exposure,
+        "exploitability": exploitability,
+        "impact": scope,
+        "confidence": confidence,
+    }
+
+
+def confirm_exposure(params, peak, curve, summary, pid):
+    exposure = estimate_financial_exposure(params)
+    points = [h["max_loss_cents"] for h in exposure.pop("hourly_series")]
+    require(valid_curve(curve, peak) and same(curve, points), pid, "hourly_loss_curve")
+    if params["has_budget_cap"]:
+        require(peak <= params["budget_cap_cents"], pid, "budget_cap_cents")
+    if summary is not None:
+        check_fields(exposure, summary, pid)
+    return exposure
+
+
+def confirm_scores(attack, workflow, cloud, pid):
+    from agentarts.workflow.adapter import risk_request
+    from agentarts.workflow.coverage import extended
+    from agentarts.workflow.offline_runner import read
+
+    demo = not extended(workflow) and workflow["request"] == read("main_case.json")
+    parts = read("demo_brs.json") if demo else {}
+    risk = calculate_risk_metrics(risk_request(parts))
+    if cloud is not None:
+        if cloud.get("retest_status") != "not_run":
+            check_fields(
+                cloud,
+                {
+                    "brs_score_before": risk["brs_score"],
+                    "brs_components": risk["brs_components"],
+                    "brs_score_after": calculate_risk_metrics({})["brs_score"],
+                    "role_checks": dict.fromkeys(
+                        ("Parser", "Red", "Judge", "Blue", "Retest"), "matched"
+                    ),
+                },
+                pid,
+            )
+            require(not cloud.get("review_role"), pid, "review_role")
+        return
+    if extended(workflow):
+        score, normalized = compute_brs_components(
+            attack["max_loss_before_cents"],
+            attack["business_params"]["budget_cap_cents"],
+            len(attack["vulnerabilities"]),
+            len(attack["attack_plans"]),
+        )
+    else:
+        score = risk["brs_score"] if demo else None
+        normalized = {
+            ("impact" if k == "scope" else k): parts.get(k)
+            for k in ("exposure", "exploitability", "scope", "confidence")
+        }
+    check_fields(attack, {"brs_score_before": score, "brs_components_before": normalized}, pid)
+    require(not attack.get("role_checks"), pid, "unexpected role_checks")
+
+
+def confirm_attack(attack, workflow, cloud=None):
     findings = attack["vulnerabilities"]
     label = findings[0].get("plan_id") or "unknown"
     rules, plans = scenario_plans(workflow)
@@ -174,9 +250,6 @@ def confirm_attack(attack, workflow):
     attack["attack_plans"] = plans
     attack["evidence_verified"] = True
     peak = attack["max_loss_before_cents"]
-    require(
-        valid_curve(attack["hourly_loss_curve_before"], peak), label, "hourly_loss_curve_before"
-    )
     b = attack["business_params"]
     basis = dict(
         by_id[label].get("estimate_financial_exposure")
@@ -197,13 +270,23 @@ def confirm_attack(attack, workflow):
     )
     params = attack["simulation_params"]
     require(isinstance(params, dict), label, "simulation_params")
-    check_fields(params, basis, label)
+    summary = attack.get("exposure_summary_before")
+    exposure = confirm_exposure(basis, peak, attack["hourly_loss_curve_before"], summary, label)
+    if attack["execution_mode"] == "agentarts_cloud":
+        require(same(summary, exposure), label, "exposure_summary")
+    require(
+        same(params, basis) or same(params, exposure["simulation_parameters"]),
+        label,
+        "simulation_params",
+    )
+    confirm_scores(attack, workflow, cloud, label)
+    attack["exposure_summary_before"] = exposure
     attack["simulation_params"] = basis
     return {k: by_id[k] for k in confirmed}
 
 
 def suggestion(attack, plan, number):
-    from agentarts.agents.policy import render_patch
+    from agentarts.agents.policy import refund_operation, render_patch
     from agentarts.workflow.coverage import bind_action, make_patch
 
     rid = plan["rule_id"]
@@ -211,7 +294,7 @@ def suggestion(attack, plan, number):
     rules = attack["parsed_rules"]
     if plan["strategy"] == "partial_refund":
         text = next(r["text"] for r in rules if r["rule_id"] == rid)
-        op = "recalculate_refund" if number == 1 else "reconcile_cumulative_refund"
+        op = refund_operation(rules, rid, number > 1)
         patch = dict(plan_id=pid, target_rule_id=rid, operation=op, **render_patch(text, op))
     else:
         retry = plan["strategy"] == "returns" and (
@@ -376,13 +459,14 @@ def confirm_cloud(cloud, attack, plans):
     )
     require((cloud.get("error") or {}).get("code") == code, pid, "error")
     after = cloud["max_loss_after_cents"]
+    params = dict(attack["simulation_params"], loss_per_order_cents=worst[attack["loss_source"]])
+    summary = cloud["exposure_summary_after"]
     require(
-        valid_curve(cloud.get("hourly_loss_curve_after"), after), pid, "hourly_loss_curve_after"
-    )
-    check_fields(
-        cloud["exposure_summary_after"]["simulation_parameters"],
-        dict(attack["simulation_params"], loss_per_order_cents=worst[attack["loss_source"]]),
+        same(
+            summary, confirm_exposure(params, after, cloud["hourly_loss_curve_after"], summary, pid)
+        ),
         pid,
+        "exposure_summary_after",
     )
 
     primary = max(
@@ -398,16 +482,4 @@ def confirm_cloud(cloud, attack, plans):
         },
         pid,
     )
-    for phase, loss in (("before", primary), ("after", worst)):
-        params = dict(attack["simulation_params"], loss_per_order_cents=loss[attack["loss_source"]])
-        exposure = estimate_financial_exposure(params)
-        check_fields(
-            cloud,
-            {
-                "hourly_loss_curve_" + phase: [
-                    h["max_loss_cents"] for h in exposure["hourly_series"]
-                ]
-            },
-            pid,
-        )
     return expected

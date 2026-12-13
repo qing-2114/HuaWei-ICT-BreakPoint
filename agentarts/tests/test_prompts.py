@@ -150,7 +150,7 @@ class RoleInstructions(unittest.TestCase):
 
     def test_reviewed_instruction_integrity(self):
         expected = {
-            "blue": "0125ef37ab55109bba759f87c91a43bcd8fd361499cdfcee4c491af3a39ffe5a",
+            "blue": "4ce666d8d4366cca4c190a49e0089d845f2ef78192c92effbcfb6778b43be8dd",
             "judge": "cc181399cb07c6b645f3688cbd677c3a8c170de1e31ab9e9cd1ce82936afa756",
             "parser": "e7ca19df43cf3a0cdc5aeff75c7675fb06d50330f4aba56e6019d800346785fd",
             "red": "1e68de2627b7e5bbf5f8fd7100feaac5ba0b5a99bbabb142fbf856164021c4ad",

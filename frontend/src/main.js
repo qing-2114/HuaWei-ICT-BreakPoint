@@ -115,7 +115,7 @@ async function execute(action) {
     const { input, mode, base } = read()
     if (mode !== 'api') state.input = input
     progress(action === 'attack' ? '正在执行攻防评估' : '正在执行回归复测')
-    let response
+    let response, submission
     if (mode === 'mock') {
       response = await simulate(action, input)
     } else if (mode === 'api') {
@@ -136,12 +136,12 @@ async function execute(action) {
         })
         : await chaosRequest('attack', payload, base, 60000, callerScope)
     } else {
-      const retestBody = retestRequest(state.attack, state.retest)
+      submission = retestRequest(state.attack, state.retest)
       response = mode === 'agentarts'
-        ? await chaosJob('retest', retestBody, base, { scope: callerScope })
-        : await chaosRequest('retest', retestBody, base, 60000, callerScope)
+        ? await chaosJob('retest', submission, base, { scope: callerScope })
+        : await chaosRequest('retest', submission, base, 60000, callerScope)
     }
-    state = checkedReport({ ...state, [action]: response })
+    state = checkedReport({ ...state, submission, [action]: response })
   } catch (error) {
     state.error = error.message
   } finally {

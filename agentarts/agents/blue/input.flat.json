@@ -1114,6 +1114,20 @@
           "missing_evidence_code": {
             "enum": [
               "READY",
+              "STOCK_STATE",
+              "ORDER_STATE",
+              "EXCLUSIVE_STATE",
+              "GIFT_STATE",
+              "ELIGIBILITY_STATE",
+              "MISSING_RETURNS",
+              "MISSING_ORDER",
+              "MISSING_EXCLUSIVE",
+              "MISSING_BOUNDARY",
+              "UNCERTAIN_RULE",
+              "MISSING_OFFERS",
+              "LIMIT_MISMATCH",
+              "CAP_MISMATCH",
+              "UNKNOWN_RULE",
               "USER_HISTORY",
               "BUDGET_USAGE",
               "UNSUPPORTED_ACTION",
@@ -1412,7 +1426,8 @@
           "operation": {
             "enum": [
               "recalculate_refund",
-              "reconcile_cumulative_refund"
+              "recheck_single_refund",
+              "retain_refund"
             ]
           }
         }

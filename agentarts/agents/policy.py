@@ -253,6 +253,20 @@ def plans_for(payload):
 
 
 _REASONS = {
+    "STOCK_STATE": "核实库存及预占、释放记录",
+    "ORDER_STATE": "补充优惠顺序",
+    "EXCLUSIVE_STATE": "补充互斥组状态",
+    "GIFT_STATE": "核实赠品发放和退回状态",
+    "ELIGIBILITY_STATE": "核实参与资格和适用范围",
+    "MISSING_RETURNS": "核实分批退货记录",
+    "MISSING_ORDER": "补充优惠顺序",
+    "MISSING_EXCLUSIVE": "补充互斥组状态",
+    "MISSING_BOUNDARY": "补充边界策略",
+    "UNCERTAIN_RULE": "明确条款适用条件",
+    "MISSING_OFFERS": "补充参与对照的优惠",
+    "LIMIT_MISMATCH": "核实原文与状态中的限额",
+    "CAP_MISMATCH": "核实预算上限",
+    "UNKNOWN_RULE": "明确未知条款",
     "NOT_REPRODUCED": "补充同一路径的复现证据",
     "USER_HISTORY": "核对单用户历史使用次数",
     "BUDGET_USAGE": "核对活动预算已用及预占额度",
@@ -305,10 +319,17 @@ def _judge(payload):
 
 
 def render_patch(before, operation):
+    if operation == "retain_refund":
+        return {
+            "before_text": before,
+            "after_text": before,
+            "mechanism": "退款约定冲突或未定，保留原政策并转人工复核",
+            "business_impact": "需统一全部退款条款后重新评估",
+        }
     revision = "本款退款处理修订为" if refund_recalculation(before) is False else ""
     suffix = "（" + revision + "部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）"
-    if operation == "reconcile_cumulative_refund":
-        suffix += "（分次退货按累计保留商品核对，已扣回部分不得重复扣减）"
+    if operation == "recheck_single_refund":
+        suffix += "（仅复核单次退款，不覆盖分批退货）"
     elif operation != "recalculate_refund":
         raise ValueError("未知补丁操作")
     return {
@@ -317,6 +338,20 @@ def render_patch(before, operation):
         "mechanism": "仅对部分退货复核剩余商品应享优惠",
         "business_impact": "需向退货用户展示重算依据及扣回明细",
     }
+
+
+def refund_operation(rules, rid, retry):
+    operation = "recheck_single_refund" if retry else "recalculate_refund"
+    clauses = []
+    for rule in rules:
+        if rule["type"] != "refund":
+            continue
+        text = rule["text"]
+        if rule["rule_id"] == rid:
+            updated = render_patch(text, operation)["after_text"]
+            text = updated[len(text) :] if refund_recalculation(text) is False else updated
+        clauses.append(text)
+    return operation if refund_recalculation("；".join(clauses)) is True else "retain_refund"
 
 
 def _blue(payload):
@@ -336,7 +371,7 @@ def _blue(payload):
         for finding in payload["vulnerabilities"]:
             pid, rid = finding["plan_id"], finding["rule_id"]
             retry = payload["retry_count"] and pid in payload["remaining_attack_paths"]
-            op = "reconcile_cumulative_refund" if retry else "recalculate_refund"
+            op = refund_operation(payload["parser"]["parsed_rules"], rid, retry)
             patches.append(
                 dict(plan_id=pid, target_rule_id=rid, operation=op, **render_patch(rules[rid], op))
             )

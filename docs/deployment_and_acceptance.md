@@ -10,7 +10,7 @@
 | 独立 MCP 服务 | 本地协议、鉴权和确定性计算测试。画布执行内联 Python | 确认目标环境、费用、授权和回退版本，注册远端服务，留存实际工具调用、拒绝、超时、断流、重试上限证据 |
 | 生产桥接与自研三栏控制台 | FastAPI、Vite、本地浏览器、模拟云响应和本机 HTTP 回环 | 生产实例未同步部署。仍需外部设备经自研页面发起真实调用，并将授权范围、规则版本、工具轨迹与报告关联。密钥只留服务端 |
 
-复测客户端应原样提交 `attack_snapshot_id`、`target_round`、`suggestion_id`、`suggestion_version` 及条款。仅原样重试复用幂等键。冲突返回 HTTP 409，快照过期需重新攻击。服务端快照与幂等记录目前仅限单进程内存。旧画布缺少逐计划验证输入或执行参数时需复核，部署时要配套更新画布和桥接。回退用匹配的 v1.2.0 画布与 `d924bd3`，并重新建立快照。
+复测客户端应原样提交 `attack_snapshot_id`、`target_round`、`suggestion_id`、`suggestion_version` 及条款。仅原样重试复用幂等键。复测结果的 `blue_patches` 只包含本轮实测条款，下一轮提交 `next_patches`，低 UX 终态禁止开启新一轮。冲突返回 HTTP 409，快照过期需重新攻击。服务端快照与幂等记录目前仅限单进程内存。旧画布缺少逐计划验证输入或执行参数时需复核，部署时要配套更新画布和桥接。回退用匹配的 v1.2.0 画布与 `d924bd3`，并重新建立快照。
 
 ## 1. 华为云 AgentArts 实机核验与 `v1.2.0` 发布记录（2026-12-13 · 西南-贵阳一）
 
@@ -54,7 +54,9 @@
    ```bash
    uvicorn frontend.serve:app --host 127.0.0.1 --port 8080
    ```
-2. **构建容器镜像托管至 AgentArts「智能体运行时」**：
+2. 下列镜像标签 `v1.2.0` 与工作流版本 `1797135978411` 均为历史示例。部署前请替换为本次构建标签和参赛账号实际发布的版本。
+
+   **构建容器镜像托管至 AgentArts「智能体运行时」**：
    ```bash
    docker buildx build --platform linux/arm64 -t swr.cn-southwest-2.myhuaweicloud.com/<namespace>/breakpoint:v1.2.0 --push .
    ```

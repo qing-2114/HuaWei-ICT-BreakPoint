@@ -185,21 +185,23 @@ function validReport() {
   const after = patch.verification.attack_after
   const params = { ...main.exposure, loss_per_order_cents: 3300 }
   const plan = { plan_id: 'p1', rule_id: 'R4', steps: ['退货'], simulate_promo_exploit: before }
-  const proposal = { plan_id: 'p1', target_rule_id: 'R4', before_text: '部分退货', after_text: '重算', suggestion_id: 's1', suggestion_version: 'v2' }
+  const proposal = { plan_id: 'p1', target_rule_id: 'R4', before_text: '部分退货', after_text: '重算', suggestion_id: 's1', suggestion_version: 'v2',
+    normalized_text: '重算', original_rule_version: 'v1', operation: 'recalculate_refund', parameters: { refund_policy: after.refund_policy } }
   const sim = { merchant_loss_cents: 0, exploit_gain_cents: 0 }
   const shared = { scenario_id: 'bp-1', attack_snapshot_id: 'snap', status: 'completed', random_seed: 1,
     evidence_verified: true, loss_source: 'exploit_gain_cents', max_loss_before_cents: 8764800,
     hourly_loss_curve_before: Array(24).fill(8764800) }
-  const row = { plan_id: 'p1', rule_id: 'R4', patch: proposal, before, after, simulation: sim, verification,
-    verify_proof: { tool: 'verify_rule_patch', input: patch.verification, output: verification },
+  const row = { plan_id: 'p1', rule_id: 'R4', patch: proposal, before, after, simulation: sim, verification, verification_input: { ...patch.verification, ux_threshold: 0.8 },
+    verify_proof: { tool: 'verify_rule_patch', input: { ...patch.verification, ux_threshold: 0.8 }, output: verification },
     simulation_proof: { tool: 'simulate_promo_exploit', input: after, output: sim } }
   return JSON.parse(JSON.stringify({ mode: 'chaos', input: example,
-    attack: { ...shared, rule_version: 'v1', can_retest: true, blue_patches: [proposal], parsed_rules: [{ rule_id: 'R4' }],
+    attack: { ...shared, rule_version: 'v1', can_retest: true, blue_patches: [proposal], parsed_rules: [{ rule_id: 'R4', text: '部分退货' }],
       simulation_params: params, candidates: [{ plan_id: 'p2', rule_id: 'R5', status: 'candidate' }],
       vulnerabilities: [{ ...plan, status: 'verified', evidence_complete: true, plan_snapshot: plan, recalculated: result,
         proof: { tool: 'simulate_promo_exploit', input: before, output: result } }] },
     retest: { ...shared, ...verification, original_rule_version: 'v1', rule_version: 'v2', retest_status: 'passed', verification,
-      round_count: 1, rounds: [{ version: 'v2', results: [row], remaining: [], verification }], remaining_vulnerabilities: [],
+      proof: row.simulation_proof, blue_patches: [proposal], next_patches: [], can_retry: false,
+      round_count: 1, rounds: [{ version: 'v2', patches: [proposal], results: [row], remaining: [], verification }], remaining_vulnerabilities: [],
       simulation_params_before: params, simulation_params: { ...params, loss_per_order_cents: 0 },
       hourly_loss_curve_after: Array(24).fill(0), max_loss_after_cents: 0, exposure_reduction_rate: 1, exposure_reduction_bps: 10000 }
   }))
@@ -229,6 +231,17 @@ test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出�
     (a, r) => { r.normal_user_scenarios_preserved = 3 },
     (a, r) => { r.rounds[0].results[0].verification.retest_passed = false },
     (a, r) => { r.simulation_params.random_seed++ },
+    (a, r) => { r.random_seed++ },
+    (a, r) => { r.blue_patches[0].after_text = '支持部分退货，退款无需重算优惠。' },
+    (a, r) => { r.proof.output.merchant_loss_cents++ },
+    (a, r) => { r.rounds[0].patches[0].after_text = '退款无需重算优惠。' },
+    (a, r) => { r.rounds[0].results[0].verification_input.attack_after.refund_policy.recalculate_or_claw_back_benefit = false },
+    (a, r) => {
+      for (const p of [r.blue_patches[0], r.rounds[0].patches[0], r.rounds[0].results[0].patch]) p.after_text = p.normalized_text = '仅记录日志'
+    },
+    (a, r) => {
+      for (const p of [r.blue_patches[0], r.rounds[0].patches[0], r.rounds[0].results[0].patch]) p.parameters = {}
+    },
     (a, r) => { delete r.remaining_vulnerabilities }
   ]) {
     const data = validReport()
@@ -248,4 +261,17 @@ test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出�
 test('超大负收敛基点使用字符串无损校验', () => {
   validateReductionBps(1, 1e15, '-9999999999999990000')
   assert.throws(() => validateReductionBps(1, 1e15, '-9999999999999990001'), /收敛基点/)
+})
+
+test('证据冲突与缺少复算输入分别标识，复核报告不保留通过结论', () => {
+  for (const missing of [false, true]) {
+    const state = validReport()
+    Object.assign(state.attack, { status: 'needs_review', can_retest: false, error: { code: 'EVIDENCE_CONFLICT' } })
+    if (missing) delete state.attack.vulnerabilities[0].proof.input
+    const report = checkedReport(state)
+    assert.equal(report.attack.vulnerabilities[0].status, 'conflict')
+    assert.equal(report.retest.status, 'needs_review')
+    assert.doesNotMatch(markdown(state), /已验证|复测：通过/)
+    assert.match(markdown(state), missing ? /缺少复算输入/ : /复算冲突/)
+  }
 })

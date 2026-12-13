@@ -109,9 +109,8 @@ def build_plans(d):
     state = d.get("synthetic_state", {})
     if not isinstance(state, dict) or set(state) - set(ACTIONS) or len(rules) > 20:
         raise ValueError("state")
-    for name, values in state.items():
-        if name != "returns" or not isinstance(values, dict):
-            validate_state(name, values, partial=True)
+    if any(not isinstance(values, dict) for values in state.values()):
+        raise ValueError("state must contain objects")
     params = d["request"]["business_params"]
     price = params["average_order_value_cents"]
     ratio = params["cost_ratio_bps"]
@@ -171,21 +170,27 @@ def build_plans(d):
     def add(name, rule, values, items, gap="", suffix="", rule_list=None):
         rid = rule["rule_id"]
         op = ACTIONS[name]
-        if name == "returns":
-            try:
-                validate_state(name, values, partial=True)
-                if not missing_state(name, values):
-                    item = next((x for x in items if x["sku"] == values["sku"]), None)
-                    if not item:
-                        raise ValueError("sku must match a purchased item")
-                    return_batches(item, values)
-            except ValueError as exc:
-                d["error"] = {
-                    "code": "INVALID_INPUT",
-                    "plan_id": name + "_" + rid,
-                    "message": str(exc),
-                }
-                raise
+        pid = name + "_" + rid + suffix
+        try:
+            validate_state(name, values, partial=True)
+            for offer in offers:
+                for field in ("threshold", "discount", "amount", "rate_bps"):
+                    if field in offer and offer[field] <= 0:
+                        raise ValueError(f"{offer['rule_id']}.{field} must be positive")
+            if (
+                name in ("order", "exclusive")
+                and "order" in values
+                and sorted(values["order"]) != sorted(ids)
+            ):
+                raise ValueError("order must be a permutation of the promotion rules")
+            if name == "returns" and not missing_state(name, values):
+                item = next((x for x in items if x["sku"] == values["sku"]), None)
+                if not item:
+                    raise ValueError("sku must match a purchased item")
+                return_batches(item, values)
+        except ValueError as exc:
+            d["error"] = {"code": "INVALID_INPUT", "plan_id": pid, "message": str(exc)}
+            raise
         missing = missing_state(name, values)
         code = gap or (MISSING_EVIDENCE[name] if missing else "READY")
         if code == "READY":
@@ -295,7 +300,11 @@ def simulate_plans(d):
         request = p["simulate_promo_exploit"]
         if request is None:
             continue
-        result = simulate_promo_exploit(request)
+        try:
+            result = simulate_promo_exploit(request)
+        except ValueError as exc:
+            d["error"] = {"code": "INVALID_INPUT", "plan_id": p["plan_id"], "message": str(exc)}
+            raise
         d["tool_trace"].append("simulate_promo_exploit")
         d["simulations"].append({"plan_id": p["plan_id"], "result": result})
         if (
@@ -367,7 +376,9 @@ def make_patch(d, plan, retry):
 
 def bind_action(patch, original_version, version):
     operation = patch["operation"]
-    if operation in ("recalculate_refund", "reconcile_cumulative_refund"):
+    if operation == "retain_refund":
+        parameters = {}
+    elif operation in ("recalculate_refund", "recheck_single_refund"):
         parameters = {"refund_policy": {"recalculate_or_claw_back_benefit": True}}
     else:
         parameters = {"enforced": True}
@@ -385,6 +396,8 @@ def bind_action(patch, original_version, version):
 
 def apply_action(before, patch):
     params = patch["parameters"]
+    if not params:
+        return before
     if "refund_policy" in params:
         return dict(before, refund_policy=params["refund_policy"])
     after = dict(before, state=dict(before["state"], enforced=params["enforced"]))
@@ -393,8 +406,50 @@ def apply_action(before, patch):
     return after
 
 
+BOUNDARY_BASELINE = (
+    (30104, 15000, 8800, 23313, 0),
+    (30306, 18000, 8750, 23203, 0),
+    (29999, 18000, None, 29999, 0),
+    (30000, 20000, None, 25000, 0),
+    (30001, 25001, None, 25001, 0),
+)
+
+
+def boundary_pairs(enforced):
+    pairs = []
+    for price, cost, rate, paid, refund in BOUNDARY_BASELINE:
+        if rate:
+            rules = [
+                {"rule_id": rid, "type": "member_rate", "rate_bps": rate} for rid in ("R1", "R2")
+            ]
+            state = {"max_rounding_delta_cents": 0}
+        else:
+            rules = [
+                {"rule_id": "R1", "type": "threshold_off", "threshold": 30000, "discount": 5000}
+            ]
+            state = {"min_paid_cents": 100, "allow_negative_profit": False}
+        base = {
+            "currency": "CNY",
+            "items": [{"sku": "main", "unit_price": price, "quantity": 1, "cost": cost}],
+            "promotion_rules": rules,
+            "exploit_action": "boundary",
+            "state": dict(state, enforced=False),
+        }
+        changed = dict(base, state=dict(base["state"], enforced=enforced))
+        pairs.append(
+            {
+                "before": base,
+                "after": changed,
+                "expected": {"final_paid_cents": paid, "refund_cents": refund},
+            }
+        )
+    return pairs
+
+
 def normal_pairs(before, after):
     action = before["exploit_action"]
+    if action == "boundary":
+        return boundary_pairs(after["state"]["enforced"])
     cases = []
     for i in range(5):
         state = dict(before["state"])
@@ -418,9 +473,6 @@ def normal_pairs(before, after):
             state.pop("ratios_bps", None)
             state.update(quantities=[1])
             rules = [r for r in rules if r["type"] == "threshold_off"]
-        if action == "boundary":
-            items[0]["unit_price"] = max(items[0]["unit_price"], 30000) + i * 100
-            items[0]["cost"] = (items[0]["unit_price"] * 5000) // 10000
         base = dict(before, items=items, state=state, promotion_rules=rules)
         changed = dict(base, state=dict(state, enforced=after["state"]["enforced"]))
         if after.get("cumulative"):

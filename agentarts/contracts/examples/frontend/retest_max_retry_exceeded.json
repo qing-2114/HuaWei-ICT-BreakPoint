@@ -278,9 +278,9 @@
       {
         "plan_id": "refund",
         "target_rule_id": "R4",
-        "operation": "reconcile_cumulative_refund",
+        "operation": "recheck_single_refund",
         "before_text": "支持部分退货",
-        "after_text": "支持部分退货（部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）（分次退货按累计保留商品核对，已扣回部分不得重复扣减）",
+        "after_text": "支持部分退货（部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）（仅复核单次退款，不覆盖分批退货）",
         "mechanism": "仅对部分退货复核剩余商品应享优惠",
         "business_impact": "需向退货用户展示重算依据及扣回明细"
       }

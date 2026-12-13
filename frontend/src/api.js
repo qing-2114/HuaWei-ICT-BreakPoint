@@ -140,10 +140,39 @@ function validUx(v) {
     v.ux_preservation_score === Math.round(kept * 10000 / total) / 10000
 }
 
+function checkAction(row) {
+  const { before, after, patch } = row
+  const { operation, parameters } = patch
+  check(patch.normalized_text === patch.after_text && patch.original_rule_version === 'v1', '补丁条款')
+  if (operation === 'unchanged' || operation === 'retain_refund') {
+    check(same(parameters, {}) && same(before, after) && !row.verification.retest_passed, '保留原政策')
+  } else if (before.exploit_action === 'partial_refund') {
+    check(['recalculate_refund', 'recheck_single_refund'].includes(operation) &&
+      same(parameters, { refund_policy: { recalculate_or_claw_back_benefit: true } }) &&
+      same(after, { ...before, ...parameters }), '退款动作')
+  } else {
+    const cumulative = operation === 'cumulative'
+    check((cumulative ? before.exploit_action === 'returns' : operation === before.exploit_action) &&
+      same(parameters, cumulative ? { enforced: true, cumulative: true } : { enforced: true }) &&
+      same(after, { ...before, state: { ...before.state, enforced: true }, ...(cumulative ? { cumulative: true } : {}) }), '执行动作')
+  }
+}
+
+function checkSubmission(group, patches) {
+  check(Array.isArray(patches) && patches.length && new Set(patches.map(p => p.plan_id)).size === patches.length, '提交计划')
+  for (const edit of patches) {
+    const actual = group.results.find(row => row.plan_id === edit.plan_id)?.patch
+    check(actual && actual.target_rule_id === edit.target_rule_id && actual.after_text === edit.after_text.trim() &&
+      (actual.operation === 'unchanged' || ['suggestion_id', 'suggestion_version', 'operation', 'parameters'].every(k =>
+        edit[k] === undefined || same(edit[k], actual[k]))), '提交条款与实测动作')
+  }
+}
+
 function validateChaosRetest(data, body, attack) {
   check(data.scenario_id === body.scenario_id && data.attack_snapshot_id &&
     data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
   check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
+  check(data.random_seed === body.random_seed, '复测种子')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '复测状态')
   const passed = data.status === 'completed'
   check(data.evidence_verified && data.retest_status === (passed ? 'passed' : 'failed'), '复测结论')
@@ -158,17 +187,33 @@ function validateChaosRetest(data, body, attack) {
     data.rule_version === 'v' + (data.round_count + 1), '复测轮次')
   const ids = (attack?.vulnerabilities ?? data.rounds[0].results).map(x => x.plan_id).sort()
   check(ids.length && new Set(ids).size === ids.length, '计划集合')
+  const last = data.rounds.at(-1)
+  check(same(data.blue_patches, last.patches) && Array.isArray(data.next_patches) &&
+    Boolean(data.next_patches.length) === data.can_retry && (!passed || !data.can_retry), '实测补丁与后续建议')
+  checkSubmission(last, body.patches)
+  const submitted = new Set(body.patches.map(edit => edit.plan_id))
+  for (const patch of last.patches) {
+    if (!submitted.has(patch.plan_id)) {
+      const previous = data.rounds.at(-2)?.patches.find(p => p.plan_id === patch.plan_id)
+      check(same(previous, patch), '未提交计划被修改')
+    }
+  }
+  if (data.retest_mode !== 'cloud_verified_replay') check(data.round_count === body.target_round, '请求轮次')
   for (const [index, group] of data.rounds.entries()) {
+    check(same(group.patches, group.results.map(row => row.patch)), '逐轮实测条款')
     check(group.version === 'v' + (index + 2) && same(group.results.map(row => row.plan_id).sort(), ids), '逐轮计划集合')
     const residual = []
     for (const row of group.results) {
       const { verification: proof, simulation: sim, before, after, patch } = row
       if (attack) {
         const finding = attack.vulnerabilities.find(f => f.plan_id === row.plan_id)
-        check(row.rule_id === finding.rule_id && same(before, finding.proof.input), '原始请求')
+        const rule = attack.parsed_rules.find(r => r.rule_id === row.rule_id)
+        check(row.rule_id === finding.rule_id && same(before, finding.proof.input) && patch.before_text === rule.text, '原始请求')
       }
+      checkAction(row)
       check(patch.plan_id === row.plan_id && patch.target_rule_id === row.rule_id &&
         row.verify_proof?.tool === 'verify_rule_patch' && row.simulation_proof?.tool === 'simulate_promo_exploit' &&
+        same(row.verification_input, row.verify_proof.input) && row.verification_input?.ux_threshold === proof.ux_threshold &&
         same(row.verify_proof.input.attack_before, before) && same(row.verify_proof.input.attack_after, after) &&
         same(row.verify_proof.output, proof) && same(row.simulation_proof.input, after) &&
         same(row.simulation_proof.output, sim) && validUx(proof) &&
@@ -181,15 +226,29 @@ function validateChaosRetest(data, body, attack) {
           sim.rule_violation || rounding || (after.exploit_action !== 'boundary' && sim.merchant_loss_cents)) residual.push(row.plan_id)
       if (group === data.rounds.at(-1) && passed) check(proof.retest_passed && proof.ux_preservation_score >= 0.8, '计划结论')
     }
-    check(same(group.remaining, residual) && same(group.verification.remaining_attack_paths, residual) &&
-      group.verification.post_patch_loss_cents === Math.max(...group.results.map(x => x.simulation.merchant_loss_cents)) &&
-      group.verification.ux_preservation_score === Math.min(...group.results.map(x => x.verification.ux_preservation_score)), '逐轮残留与 UX')
+    const weakest = group.results.reduce((left, right) =>
+      left.verification.ux_preservation_score <= right.verification.ux_preservation_score ? left : right).verification
+    check(same(group.verification, { ...weakest, patch_effective: !residual.length,
+      retest_passed: !residual.length && group.results.every(row => row.verification.retest_passed),
+      remaining_attack_paths: residual, post_patch_loss_cents: Math.max(...group.results.map(x => x.simulation.merchant_loss_cents)) }) &&
+      same(group.remaining, residual), '逐轮残留与 UX')
+    if (group !== last) check(group.verification.ux_preservation_score >= 0.8, '低 UX 后禁止重试')
+
   }
-  check(same(data.rounds.at(-1).verification, v), '终态与明细')
+  const worst = last.results.reduce((left, right) => {
+    const delta = right.simulation.exploit_gain_cents - left.simulation.exploit_gain_cents
+    return (delta || right.simulation.merchant_loss_cents - left.simulation.merchant_loss_cents) > 0 ? right : left
+  })
+  check(same(last.verification, v) && same(data.proof, worst.simulation_proof), '终态与明细')
+  for (const risk of data.remaining_vulnerabilities) {
+    const row = last.results.find(item => item.plan_id === risk.plan_id)
+    check(row && row.rule_id === risk.rule_id && same(risk.proof, row.simulation_proof), '残留证据')
+  }
   const before = data.max_loss_before_cents
   const after = data.max_loss_after_cents
   check(validCurve(data.hourly_loss_curve_before, before) && validCurve(data.hourly_loss_curve_after, after), '累计敞口曲线')
-  if (attack) check(attack.evidence_verified && same(attack.hourly_loss_curve_before, data.hourly_loss_curve_before) &&
+  if (attack) check(attack.evidence_verified && attack.can_retest && data.attack_snapshot_id === attack.attack_snapshot_id &&
+    ['scenario_id', 'random_seed', 'business_params', 'brs_score_before', 'hourly_loss_curve_before'].every(k => same(attack[k], data[k])) &&
     same(attack.simulation_params, data.simulation_params_before), '攻击快照口径')
   const loss = Math.max(...data.rounds.at(-1).results.map(x => x.simulation.exploit_gain_cents))
   check(data.loss_source === 'exploit_gain_cents' && same(data.simulation_params,
@@ -213,11 +272,17 @@ export function checkedReport(state) {
   if (!attack || mode === 'mock' || mode === 'api') return state
   try {
     validateChaosAttack(attack)
-    if (retest) validateChaosRetest(retest, { ...attack, original_rule_version: attack.rule_version }, attack)
+    if (attack.error?.code === 'EVIDENCE_CONFLICT') throw new Error('证据冲突，需人工复核')
+    if (retest) validateChaosRetest(retest, state.submission ?? retestRequest(attack), attack)
     return state
   } catch (error) {
-    return { ...state, error: error.message,
-      attack: { ...attack, status: 'needs_review', can_retest: false, message: '证据异常，需人工复核', hourly_loss_curve_before: null },
+    return { ...state, error: attack.error?.code === 'EVIDENCE_CONFLICT' ? state.error : error.message,
+      attack: { ...attack, status: 'needs_review', can_retest: false, evidence_verified: false,
+        message: '证据冲突，需人工复核', hourly_loss_curve_before: null, blue_patches: [], stage_statuses: [],
+        max_loss_before_cents: null, exposure_summary_before: null, brs_score_before: null, brs_components_before: null,
+        error: { ...attack.error, code: 'EVIDENCE_CONFLICT' },
+        vulnerabilities: (attack.vulnerabilities ?? []).map(v => ({ ...v, status: 'conflict', evidence_complete: false,
+          title: v.proof?.input ? '复算冲突' : '缺少复算输入' })) },
       retest: retest ? { status: 'needs_review', retest_status: 'failed', retest_mode: retest.retest_mode,
         retest_summary: '证据缺失或与复算冲突，需人工复核。', remaining_vulnerabilities: null } : null }
   }
@@ -226,12 +291,12 @@ export function checkedReport(state) {
 const retryKeys = new WeakMap()
 
 export function retestRequest(attack, previous) {
-  const patches = previous?.blue_patches?.length ? previous.blue_patches : attack.blue_patches
+  const patches = previous?.next_patches?.length ? previous.next_patches : attack.blue_patches
   const body = {
     scenario_id: attack.scenario_id, attack_snapshot_id: attack.attack_snapshot_id,
     original_rule_version: attack.rule_version, random_seed: attack.random_seed, target_round: (previous?.round_count ?? 0) + 1,
-    patches: patches.map(({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version }) =>
-      ({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version }))
+    patches: patches.map(({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version, operation, parameters }) =>
+      ({ plan_id, target_rule_id, after_text, suggestion_id, suggestion_version, operation, parameters }))
   }
   const signature = JSON.stringify(body)
   if (retryKeys.get(attack)?.signature !== signature) {

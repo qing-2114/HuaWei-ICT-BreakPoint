@@ -46,6 +46,7 @@ def _evaluate_once() -> dict:
                 retest = runner.run_retest(
                     {
                         "scenario_id": attack["scenario_id"],
+                        "attack_snapshot_id": attack["attack_snapshot_id"],
                         "original_rule_version": attack["rule_version"],
                         "patches": [
                             {
@@ -62,7 +63,7 @@ def _evaluate_once() -> dict:
                 )
                 if retest["status"] == "completed" or not retest.get("can_retry"):
                     break
-                active_patches = retest["blue_patches"]
+                active_patches = retest["next_patches"]
             if retest["status"] == "completed" and retest["retest_status"] == "passed":
                 regression_passed += 1
             if isinstance(retest.get("ux_preservation_score"), (int, float)):

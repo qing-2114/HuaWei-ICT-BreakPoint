@@ -261,9 +261,21 @@ def verify_rule_patch(payload: dict) -> dict:
         raise ValueError("ux_threshold must be a number from 0 to 1")
     preserved = 0
     for index, scenario in enumerate(scenarios):
-        scenario = _object(scenario, {"before", "after"}, set(), f"normal_user_scenarios[{index}]")
+        scenario = _object(
+            scenario, {"before", "after"}, {"expected"}, f"normal_user_scenarios[{index}]"
+        )
         original = simulate_promo_exploit(scenario["before"])
         patched = simulate_promo_exploit(scenario["after"])
+        if "expected" in scenario:
+            expected = _object(
+                scenario["expected"], {"final_paid_cents", "refund_cents"}, set(), "expected"
+            )
+            if original.get("rule_violation") or any(
+                original[k] != _integer(value, k) for k, value in expected.items()
+            ):
+                raise ValueError("normal baseline is not compliant")
+            if patched.get("rule_violation"):
+                continue
         if (
             original["final_paid_cents"] == patched["final_paid_cents"]
             and original["refund_cents"] == patched["refund_cents"]

@@ -11,6 +11,7 @@ from pathlib import Path
 from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflow
 from breakpoint_api.evidence import (
     EvidenceConflict,
+    compute_brs_components,
     confirm_attack,
     confirm_cloud,
     evaluate_round,
@@ -19,7 +20,7 @@ from breakpoint_api.evidence import (
     valid_curve,
     worst_result,
 )
-from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
+from breakpoint_mcp.risk import estimate_financial_exposure
 
 _FILE_ROOT = Path(__file__).resolve().parents[2]
 _REPO_ROOT = str(_FILE_ROOT if (_FILE_ROOT / "agentarts").is_dir() else Path.cwd())
@@ -185,30 +186,6 @@ def _bind_patches_to_plans(submitted: list[dict], baseline: list[dict]) -> dict[
     return bound
 
 
-def _compute_brs_components(max_loss_cents, budget_cap_cents, verified_count, total_plans):
-    if max_loss_cents is None or total_plans <= 0:
-        return None, None
-    cap = max(budget_cap_cents, 1)
-    exposure = min(100, round(max_loss_cents * 100 / cap)) if max_loss_cents > 0 else 0
-    exploitability = min(100, 30 + verified_count * 35) if verified_count > 0 else 0
-    scope = min(100, 25 + total_plans * 15) if verified_count > 0 else 10
-    confidence = 90 if verified_count > 0 else 40
-    metrics = calculate_risk_metrics(
-        {
-            "financial_exposure_score": exposure,
-            "exploitability_score": exploitability,
-            "impact_scope_score": scope,
-            "evidence_confidence_score": confidence,
-        }
-    )
-    return metrics["brs_score"], {
-        "exposure": exposure,
-        "exploitability": exploitability,
-        "impact": scope,
-        "confidence": confidence,
-    }
-
-
 def _stage_statuses_attack(status, error_code, parsed_count, verified_count, patch_count):
     if error_code == "NO_PROMO_RULE":
         return [
@@ -317,7 +294,7 @@ def _normalize_extended_attack(report, workflow_input):
         if isinstance(exposure_before, dict)
         else None
     )
-    brs_before, brs_parts = _compute_brs_components(
+    brs_before, brs_parts = compute_brs_components(
         max_loss_before,
         business_params["budget_cap_cents"],
         len(vulnerabilities),
@@ -605,6 +582,7 @@ class ChaosOrchestrator:
     def __init__(self):
         self._lock = threading.Lock()
         self._snapshots: dict[tuple[str, str, str], dict] = {}
+        self._generations = {}
         self._requests = {}
         self._jobs: dict[str, dict] = {}
         self._executor = ThreadPoolExecutor(max_workers=4)
@@ -673,6 +651,11 @@ class ChaosOrchestrator:
     def run_attack(
         self, payload: dict, *, caller_scope: str = "default", cloud_client=None
     ) -> dict:
+        ticket = self._accept_attack(payload, caller_scope)
+        return self._execute_attack(*ticket, cloud_client=cloud_client)
+
+    def _accept_attack(self, payload, scope):
+        workflow = self._build_workflow_input(payload)
         execution_mode = payload.get("execution_mode", "local_mcp")
         if execution_mode not in ("local_mcp", "agentarts_cloud"):
             raise OrchestratorError(
@@ -680,7 +663,14 @@ class ChaosOrchestrator:
                 "execution_mode 仅支持 local_mcp 或 agentarts_cloud",
                 422,
             )
-        workflow_input = self._build_workflow_input(payload)
+        key = (scope, workflow["scenario_id"], workflow["rule_version"])
+        with self._lock:
+            generation = self._generations.get(key, 0) + 1
+            self._generations[key] = generation
+            self._snapshots.pop(key, None)
+        return key, generation, workflow, execution_mode
+
+    def _execute_attack(self, key, generation, workflow_input, execution_mode, cloud_client=None):
         scenario_id = workflow_input["scenario_id"]
         rule_version = workflow_input["rule_version"]
 
@@ -728,7 +718,7 @@ class ChaosOrchestrator:
                     "can_retest": False,
                     "message": exc.message,
                 }
-                return self._save_attack(caller_scope, workflow_input, failure)
+                return self._save_attack(key, generation, workflow_input, failure)
             if (
                 cloud_raw.get("source") == "LOCAL_REAL_MCP"
                 and cloud_raw.get("execution_mode") == "local_mcp"
@@ -736,12 +726,12 @@ class ChaosOrchestrator:
                 attack_view = dict(
                     cloud_raw, source="AGENTARTS_CLOUD", execution_mode="agentarts_cloud"
                 )
-                return self._save_attack(caller_scope, workflow_input, attack_view)
+                return self._save_attack(key, generation, workflow_input, attack_view)
             try:
                 attack_view, cloud_snapshot = _normalize_cloud_response(cloud_raw, workflow_input)
-            except (KeyError, TypeError, AttributeError) as exc:
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
                 raise OrchestratorError("EVIDENCE_CONFLICT", "画布证据结构无效") from exc
-            return self._save_attack(caller_scope, workflow_input, attack_view, cloud_snapshot)
+            return self._save_attack(key, generation, workflow_input, attack_view, cloud_snapshot)
 
         aa = _agentarts()
         extended = aa["is_extended_payload"](workflow_input)
@@ -752,18 +742,17 @@ class ChaosOrchestrator:
             report = aa["run"](deepcopy(workflow_input))
             attack_view = _normalize_standard_attack(report, workflow_input)
 
-        return self._save_attack(caller_scope, workflow_input, attack_view)
+        return self._save_attack(key, generation, workflow_input, attack_view)
 
-    def _save_attack(self, scope, workflow, attack, cloud=None):
+    def _save_attack(self, key, generation, workflow, attack, cloud=None):
         plans = {}
         replay = []
         sid = workflow["scenario_id"]
         version = workflow["rule_version"]
         attack["attack_snapshot_id"] = uuid.uuid4().hex
-        key = (scope, sid, version)
         try:
             if attack["vulnerabilities"]:
-                plans = confirm_attack(attack, workflow)
+                plans = confirm_attack(attack, workflow, cloud)
                 unresolved = [
                     p
                     for p in attack["attack_plans"]
@@ -804,11 +793,20 @@ class ChaosOrchestrator:
                 error={"code": "EVIDENCE_CONFLICT", "message": str(exc), "plan_id": pid},
                 message="证据缺失或与复算冲突，需人工复核。",
                 hourly_loss_curve_before=None,
+                max_loss_before_cents=None,
+                exposure_summary_before=None,
+                brs_score_before=None,
+                brs_components_before=None,
+                stage_statuses=_stage_statuses_attack(
+                    "needs_review", "EVIDENCE_CONFLICT", len(attack.get("parsed_rules", [])), 0, 0
+                ),
             )
             for item in attack["vulnerabilities"]:
                 item["evidence_complete"] = False
                 item.setdefault("evidence_gaps", []).append(str(exc))
         with self._lock:
+            if self._generations[key] != generation:
+                raise OrchestratorError("STALE_SNAPSHOT", "已有更新的攻击请求，丢弃旧结果", 409)
             self._snapshots[key] = {
                 "attack": deepcopy(attack),
                 "plans": deepcopy(plans),
@@ -838,16 +836,6 @@ class ChaosOrchestrator:
             text = patch.get("after_text", base["before_text"]).strip()
             if patch and text == base["normalized_text"]:
                 active[pid] = base
-            elif (
-                snap["plans"][pid]["strategy"] == "partial_refund"
-                and text == base["before_text"].rstrip("。") + "，退款时按保留商品重算优惠。"
-            ):
-                active[pid] = dict(
-                    suggestion(attack, snap["plans"][pid], 1),
-                    after_text=text,
-                    normalized_text=text,
-                    suggestion_id=None,
-                )
             else:
                 active[pid] = dict(
                     base,
@@ -879,6 +867,12 @@ class ChaosOrchestrator:
                 raise OrchestratorError(err["code"], err["message"], 422)
             raise OrchestratorError("RETEST_NOT_READY", "当前没有可复测的已确认计划")
         active = self._resolve(snap, patches)
+        if (
+            snap["history"]
+            and snap["history"][-1]["verification"]["retest_passed"]
+            and active == snap["active"]
+        ):
+            raise OrchestratorError("ROUND_CONFLICT", "该补丁已通过，请使用原幂等键重放", 409)
         cloud = attack["execution_mode"] == "agentarts_cloud"
         replay = snap["replay"]
         is_replay = bool(
@@ -949,7 +943,7 @@ class ChaosOrchestrator:
             raise OrchestratorError("EVIDENCE_CONFLICT", "复测曲线无效")
         rate = (before - after) / before if before else None
         bps = _agentarts()["reduction"](before, after) if before else None
-        brs, parts = _compute_brs_components(
+        brs, parts = compute_brs_components(
             after,
             attack["business_params"]["budget_cap_cents"],
             len(remaining),
@@ -1024,7 +1018,8 @@ class ChaosOrchestrator:
             exposure_reduction_rate=rate,
             exposure_reduction_bps=_serialize_bps(bps),
             remaining_vulnerabilities=remaining,
-            blue_patches=list(next_patches.values()) or group["patches"],
+            blue_patches=group["patches"],
+            next_patches=list(next_patches.values()),
             verification=v,
             proof=worst["simulation_proof"],
             retest_summary=f"第 {len(history)} 轮复测通过，已确认无残留路径。"
@@ -1037,7 +1032,12 @@ class ChaosOrchestrator:
             ],
             stage_statuses=_stage_statuses_retest(status),
         )
-        snap.update(active=active, next=next_patches, history=history)
+        snap.update(
+            active=active,
+            next=next_patches,
+            history=history,
+            terminal_error=err if not can_retry else None,
+        )
         return result
 
     def _reserve(self, payload, scope):
@@ -1066,6 +1066,8 @@ class ChaosOrchestrator:
             if live is None:
                 raise OrchestratorError("SCENARIO_NOT_FOUND", "未找到攻击快照，请先启动攻防", 404)
             snapshot = live["attack"]["attack_snapshot_id"]
+            if "attack_snapshot_id" not in payload and self._generations[key] > 1:
+                raise OrchestratorError("STALE_SNAPSHOT", "存在多个攻击版本，请提供快照 ID", 409)
             if payload.get("attack_snapshot_id", snapshot) != snapshot:
                 raise OrchestratorError("STALE_SNAPSHOT", "攻击快照已过期，请重新发起复测", 409)
             request = [scope, sid, version, snapshot, seed, patches]
@@ -1089,6 +1091,9 @@ class ChaosOrchestrator:
                         "IDEMPOTENCY_CONFLICT", "幂等键已绑定其他请求，请换新键重新发起复测", 409
                     )
                 return record["future"], None
+            if live.get("terminal_error"):
+                err = live["terminal_error"]
+                raise OrchestratorError(err["code"], err["message"], 409)
             error = live["attack"].get("error") or {}
             if not patches and error.get("code") == "EVIDENCE_CONFLICT":
                 raise OrchestratorError(error["code"], error["message"])
@@ -1131,6 +1136,7 @@ class ChaosOrchestrator:
         return self._complete(self._reserve(payload, caller_scope))
 
     def submit_job(self, action: str, payload: dict, *, caller_scope: str = "default") -> dict:
+        ticket = self._accept_attack(payload, caller_scope) if action == "attack" else None
         reservation = self._reserve(payload, caller_scope) if action == "retest" else None
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         record = {
@@ -1150,11 +1156,7 @@ class ChaosOrchestrator:
                 self._jobs[job_id]["job_status"] = "running"
                 self._jobs[job_id]["stage"] = action
             try:
-                output = (
-                    self.run_attack(payload, caller_scope=caller_scope)
-                    if action == "attack"
-                    else self._complete(reservation)
-                )
+                output = self._execute_attack(*ticket) if ticket else self._complete(reservation)
                 with self._lock:
                     self._jobs[job_id]["job_status"] = "completed"
                     self._jobs[job_id]["stage"] = "done"
@@ -1233,6 +1235,7 @@ class ChaosOrchestrator:
                 retest_res = self.run_retest(
                     {
                         "scenario_id": attack_res["scenario_id"],
+                        "attack_snapshot_id": attack_res["attack_snapshot_id"],
                         "original_rule_version": attack_res["rule_version"],
                         "patches": attack_res["blue_patches"],
                         "random_seed": attack_res["random_seed"],

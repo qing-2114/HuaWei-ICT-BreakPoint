@@ -120,15 +120,15 @@ function finding(v) {
   const incomplete = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input)
     ? badge(v.evidence_gaps?.[0] || '缺少复算输入', 'high')
     : ''
-  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${planBadge} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap} ${incomplete}
+  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${planBadge} ${v.status === 'conflict' ? badge('证据冲突', 'high') : v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap} ${incomplete}
     <h4>${escape(v.title)}</h4><p>前置条件：${escape(v.precondition)}</p>
     <ol>${v.steps?.map(s => `<li>${escape(s)}</li>`).join('') || ''}</ol>${proof}</article>`
 }
 
 function feed(a, r, verdict) {
   if (!a) return ''
-  const activePatches = r?.blue_patches?.length ? r.blue_patches : a.blue_patches
-  const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
+  const activePatches = r?.rounds?.at(-1)?.patches ?? a.blue_patches
+  const renderPatches = items => items?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
   const roundLabel = r?.round_count != null ? ` · 轮次 ${r.round_count}/${r.max_rounds ?? 2}` : ''
   const modeTag = r?.retest_mode === 'cloud_verified_replay'
     ? ` ${badge('查看已完成复测', 'good')}`
@@ -143,8 +143,9 @@ function feed(a, r, verdict) {
   const metaTags = [a.source, a.scenario_id, `${a.rule_version}${r ? ` → ${r.rule_version}` : ''}`, a.trace_ref].filter(Boolean)
   return `<div class="tag-row">${metaTags.map(t => badge(t)).join('')}</div>
     ${errorBox}${[a.message, r?.message].filter(Boolean).map(s => `<p>${escape(s)}</p>`).join('')}
-    ${summary}<h3>已验证漏洞证据</h3>${a.vulnerabilities?.map(finding).join('') || '<p>暂无已证实漏洞，不能据此判定安全</p>'}
-    ${candidates}<h3>补丁 Diff</h3>${patches || '<p>暂无可应用补丁</p>'}`
+    ${summary}<h3>${a.error?.code === 'EVIDENCE_CONFLICT' ? '冲突证据待复核' : '已验证漏洞证据'}</h3>${a.vulnerabilities?.map(finding).join('') || '<p>暂无已证实漏洞，不能据此判定安全</p>'}
+    ${candidates}<h3>补丁 Diff</h3>${renderPatches(activePatches) || '<p>暂无可应用补丁</p>'}
+    ${r?.next_patches?.length ? '<h3>下一轮建议（尚未复测）</h3>' + renderPatches(r.next_patches) : ''}`
 }
 
 function curve(before = [], after = []) {
@@ -280,7 +281,7 @@ export function render(state) {
   const canRound2 = !isApi && !isMock && Boolean(r?.can_retry)
   const retestBtn = el('retest')
   retestBtn.hidden = !(canRound1 || canRound2)
-  retestBtn.textContent = canRound2 ? '应用第 2 轮增强补丁并复测' : '应用补丁并复测'
+  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测' : '应用补丁并复测'
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
   el('hint').textContent = busy

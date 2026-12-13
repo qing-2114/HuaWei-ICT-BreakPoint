@@ -230,7 +230,11 @@ if agree(d,args,'Red','ready',[x['plan_id'] for x in d['candidates'] if x['missi
         if x['missing_evidence_code']!='READY':
             continue
         req_copy=deepcopy(x['simulate_promo_exploit'])
-        result=simulate_promo_exploit(req_copy)
+        try:
+            result=simulate_promo_exploit(req_copy)
+        except ValueError as exc:
+            d.update(status='failed',error=dict(code='INVALID_INPUT',plan_id=x['plan_id'],message=str(exc)),proofs=[])
+            break
         d['tool_trace'].append('simulate_promo_exploit')
         d['simulations'].append(dict(plan_id=x['plan_id'],request=req_copy,result=result))
         if d.get('extended'):
@@ -358,7 +362,7 @@ def test_round(d):
         row['patch']=bind_action(row['patch'], d['rule_version'], 'v'+str(int(d['rule_version'][1:])+1+d['retry_count']))
         after=apply_action(before,row['patch'])
         row['after']=after
-        normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y)) for x,y in NORMAL]
+        normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y) if row["patch"]["parameters"] else x) for x,y in NORMAL]
         payload=dict(attack_before=before,attack_after=after,normal_user_scenarios=normals,ux_threshold=0.80)
         v=verify_rule_patch(payload)
         a=simulate_promo_exploit(after)

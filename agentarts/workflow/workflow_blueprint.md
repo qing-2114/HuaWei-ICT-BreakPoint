@@ -129,7 +129,7 @@ EST 校验 `simulation_parameters` 回显、种子、分位数与峰值、`hourl
 
 首轮 `retry_count=0`，第二轮为 `1`。先保存前轮补丁与残留。每次进入 `Blue.on_enter` 按 `state.round = state.retry_count + 1` 标记调用。清空 `remaining_vulnerabilities` 为 `[]`，将 `verification`、`ux_preservation_score`、`max_loss_after_cents`、`hourly_loss_curve_after`、`exposure_reduction_rate`、`exposure_reduction_bps`、`brs_score_after` 重置为 `"N/A"`。已存 `rounds` 不清空。
 
-**Blue** 将 `blue_patches`、`investigation_suggestions` 写回同名状态。每条补丁绑定已确认的 `plan_id` 和 `target_rule_id`，`before_text` 必须逐字匹配。首轮 `operation=recalculate_refund`，仅对上轮残留可用 `reconcile_cumulative_refund`。后者增加分次退货的核对条款，当前工具只能验证单笔订单的重算开关，累计历史仍待支持。调查建议仅含 `plan_id`、`rule_id`、`missing_evidence_code`，未复现的 `READY` 改为 `NOT_REPRODUCED`，由 `render_suggestion` 展示。没有候选时建议为 `[]`。
+**Blue** 将 `blue_patches`、`investigation_suggestions` 写回同名状态。每条补丁绑定已确认的 `plan_id` 和 `target_rule_id`，`before_text` 必须逐字匹配。首轮 `operation=recalculate_refund`，仅对上轮残留可用 `recheck_single_refund`。后者只复核单次退款。合并退款条款后仍存在冲突或不确定性时用 `retain_refund` 保留原政策，转人工复核。分批账本由扩展策略 `returns` 独立验证。调查建议仅含 `plan_id`、`rule_id`、`missing_evidence_code`，未复现的 `READY` 改为 `NOT_REPRODUCED`，由 `render_suggestion` 展示。没有候选时建议为 `[]`。
 
 若无确认项、仍有候选或原计划数不等于 1，走 `UNVERIFIED_RISK`，保留调查建议，`retest_status=not_run`。否则执行 `Blue.on_ready` 进入本轮复测。`retry_updates` 不提前递增补丁版本。
 

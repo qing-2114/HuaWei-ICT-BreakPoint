@@ -241,7 +241,7 @@ class AuditTests(unittest.TestCase):
             lambda s: s.update(patch_applied=True),
             lambda s: s["verification"].update(remaining_attack_paths=[]),
             lambda s: s["verdict"].update(decision="passed", reason="OK"),
-            lambda s: s["blue"]["blue_patches"][0].update(operation="reconcile_cumulative_refund"),
+            lambda s: s["blue"]["blue_patches"][0].update(operation="recheck_single_refund"),
         ):
             bad = deepcopy(out)
             mutation(bad["rounds"][0])
@@ -374,7 +374,10 @@ class AuditTests(unittest.TestCase):
 
         req = main_input()
         req["request"]["raw_rule_text"] += "；不得扣回优惠"
-        self.assertEqual(run(req)["status"], "completed")
+        report = run(req)
+        self.assertEqual(report["status"], "needs_review")
+        self.assertEqual(report["blue_patches"][0]["operation"], "retain_refund")
+        self.assertEqual(report["verification"]["post_patch_loss_cents"], 1200)
 
     def test_historical_state_cannot_be_silently_dropped(self):
         for clause, code in (

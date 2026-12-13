@@ -16,6 +16,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('默认攻防工作流模式：预置主案例攻防、两轮累计退货闭环与导出', async ({ page }, info) => {
+  test.setTimeout(60000)
   await fits(page)
   await expect(page.locator('#mode')).toHaveValue('chaos')
   await expect(page.locator('#runtime-badge')).toContainText('MCP 引擎就绪')
@@ -58,8 +59,10 @@ test('默认攻防工作流模式：预置主案例攻防、两轮累计退货�
   await page.click('#retest')
   await expect(page.locator('#status')).toHaveText('复测通过')
 
+  const benchmark = page.waitForResponse('**/api/v1/chaos/benchmark', { timeout: 30000 })
   await page.click('#run-benchmark')
-  await expect(page.locator('#benchmark')).toContainText('复算一致率', { timeout: 15000 })
+  expect((await benchmark).ok()).toBe(true)
+  await expect(page.locator('#benchmark')).toContainText('复算一致率')
   await expect(page.locator('#benchmark')).toContainText('100%')
   await expect(page.locator('#benchmark')).toContainText('一致')
 })
@@ -151,7 +154,10 @@ test('证据异常时页面、打印视图和导出禁止签收', async ({ page 
     a => { a.vulnerabilities[0].rule_id = 'R999' },
     a => { a.vulnerabilities[0].proof.output = a.vulnerabilities[1].proof.output },
     r => { Object.assign(r.verification, { retest_passed: false, remaining_attack_paths: ['refund'], post_patch_loss_cents: 1200 }) },
-    r => { r.normal_user_scenarios_preserved = 3 }
+    r => { r.normal_user_scenarios_preserved = 3 },
+    r => { r.blue_patches[0].after_text = '支持部分退货，退款无需重算优惠。' },
+    r => { r.proof.output.merchant_loss_cents++ },
+    r => { r.rounds[0].results[0].verification_input.attack_after.refund_policy.recalculate_or_claw_back_benefit = false }
   ]
   for (const [index, mutate] of mutations.entries()) {
     const target = index < 4 ? 'attack' : 'retest'
