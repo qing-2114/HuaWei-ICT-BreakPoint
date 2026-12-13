@@ -139,6 +139,27 @@ class ParseTests(unittest.TestCase):
                     ["user_limit", "budget_cap"],
                 )
 
+    def test_refund_denials_are_never_parsed_as_positive_suffixes(self):
+        for prefix in (
+            "严禁",
+            "不允许",
+            "不得",
+            "不可",
+            "不可再",
+            "拒绝",
+            "禁止",
+            "免",
+            "无需",
+            "不必",
+            "不",
+        ):
+            with self.subTest(prefix=prefix):
+                self.assertIs(refund_recalculation(f"退款时{prefix}重算优惠"), False)
+        for action in ("扣回", "退回", "追回"):
+            self.assertIs(refund_recalculation(f"不{action}优惠"), False)
+        for clause in ("保留原优惠", "原优惠全部保留", "暂缓重算优惠", "退款方案另议"):
+            self.assertIsNone(refund_recalculation("退款重算优惠，" + clause))
+
     def test_mixed_unrelated_instructions_are_refused_before_dispatch(self):
         from unittest.mock import Mock
 

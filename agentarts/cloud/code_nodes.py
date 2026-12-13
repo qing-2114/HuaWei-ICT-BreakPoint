@@ -310,7 +310,8 @@ def deepcopy(a):
 SIM='simulate_promo_exploit'
 EST='estimate_financial_exposure'
 """
-    + guard[guard.index("_UNCERTAIN =") : guard.index("_KINDS =")]
+    + guard[guard.index("_ACTION =") : guard.index("_DENIAL =")]
+    + guard[guard.index("def refund_rules") : guard.index("_KINDS =")]
     + cov[cov.index("ACTIONS =") : cov.index("def build_plans")]
     + cov[cov.index("def make_patch") : cov.index("def verify_plans")]
     + pol[pol.index("def render_patch") : pol.index("def _retest")]

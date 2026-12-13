@@ -10,6 +10,7 @@ from agentarts.agents.parser.guard import (
     refund_base,
     refund_patch_allowed,
     refund_recalculation,
+    refund_rules,
     uncapped_budget,
     validate_parse,
 )
@@ -130,7 +131,7 @@ def plans_for(payload):
         ),
         None,
     )
-    refund_clauses = [r for r in rules if r["type"] == "refund"]
+    refund_clauses = list(refund_rules(rules))
     order_clauses = [r["text"].rstrip("。") for r in rules if re.search("先.+(?:后|再)", r["text"])]
     standard_order = (
         r"(?:均可叠加[，,])?先满减(?:后|再)(?:会员)?(?:折扣|折)(?:再(?:用)?(?:直播)?券)?"
@@ -158,7 +159,7 @@ def plans_for(payload):
             ["对照占用前后可用额度", "核对预算耗尽后的优惠申请"],
             "BUDGET_USAGE",
         )
-    if refund_clauses:
+    if any(r["type"] == "refund" for r in refund_clauses):
         text = "；".join(r["text"] for r in refund_clauses)
         refund = next((r for r in refund_clauses if re.search("部分退[货款回]", r["text"])), None)
         recalc = refund_recalculation(text)

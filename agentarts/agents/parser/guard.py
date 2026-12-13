@@ -39,9 +39,24 @@ _UNCERTAIN = re.compile(
     r"|不(?:明确|清楚|确定|详|明)|未知|待定|待确认|待明确|另议|缺失|是否|能否|会否|[?？]"
 )
 _ACTION = r"(?:重算|重新(?:核算|计算|计价)|扣回|追回)"
-_NO_ACTION = r"(?:不(?:再|予|会|需要?|进行|作|得|用)?|无[需须]|禁止|免于|未)"
+_NO_ACTION = (
+    r"(?:不(?:再|予|会|需要?|进行|作|得|用|允许|可再?|必|能)?|无[需须]|严禁|拒绝|禁止|免于?|未)"
+)
+_BENEFIT = r"(?:(?:原有?)?(?:优惠|权益|折扣))?"
+_REFUND_TERM = re.compile(
+    r"退[货款回]|保留|仍享|继续享|权益|折扣|优惠(?!券|叠加|同享|共用)|" + _ACTION
+)
+_DECLARATION = (
+    r"(?:本活动|订单|用户|商品)?(?:支持|允许|接受|可以?|可申请)"
+    r"(?:部分|多次|分次|累计)退[货款回]"
+)
 _REFUND_POLICY = re.compile(
-    r"(" + _NO_ACTION + r")?" + _ACTION + r"(?:[或和及、/]" + _ACTION + r")*"
+    r"(?:退[货款回](?:时|后)?)?(?:按保留商品(?:金额)?|低于门槛则)?"
+    rf"(?:应当|应|须|必须|需要?|将|会)?{_ACTION}(?:[并或和及、/]{_ACTION})*{_BENEFIT}"
+)
+_NEGATIVE_POLICY = re.compile(
+    rf"(?:退[货款回](?:时|后)?)?{_NO_ACTION}(?:{_ACTION}|退回)"
+    rf"(?:(?:[也且]{_NO_ACTION}|[或和及、/]{_NO_ACTION}?){_ACTION})*{_BENEFIT}"
 )
 _DENIAL = r"(?:不(?:再)?(?:支持|接受|允许|能|可以?|得|受理|予)|严禁|禁止|谢绝)"
 _NO_REFUND = re.compile(
@@ -81,44 +96,48 @@ def permits_refund(clauses):
     )
 
 
+def refund_rules(rules):
+    for rule in rules:
+        if rule["type"] == "refund":
+            yield rule
+        else:
+            for part in re.split("[；;，,。]", "".join(rule["text"].split())):
+                if _REFUND_TERM.search(part):
+                    yield dict(rule, text=part)
+
+
 def refund_recalculation(text):
-    compact = "".join(text.split())
     switches = set()
-    for clause in re.split("[；;，,。]", compact):
-        if _UNCERTAIN.search(clause) or re.search(
-            r"(?:优惠|权益|折扣).{0,6}(?:保留|不变|有效)|(?:保留|仍享|继续享受)(?:原有?)?(?:优惠|权益|折扣)",
-            clause,
-        ):
+    for clause in re.split("[；;，,。]", "".join(text.split())):
+        if not clause or re.fullmatch(_DECLARATION, clause):
+            continue
+        if _NEGATIVE_POLICY.fullmatch(clause):
+            switches.add(False)
+        elif _REFUND_POLICY.fullmatch(clause):
+            switches.add(True)
+        else:
             return None
-        actions = {match[1] is None for match in _REFUND_POLICY.finditer(clause)}
-        if not actions and re.search("优惠|权益|折扣|保留|继续享|仍享", clause):
-            return None
-        switches.update(actions)
     return switches.pop() if len(switches) == 1 else None
 
 
 def refund_base(text):
     parts = re.split("[，,]", text.rstrip("。"))
-    declaration = (
-        r"(?:本活动|订单|用户|商品)?(?:支持|允许|接受|可以?|可申请)"
-        r"(?:部分|多次|分次|累计)退[货款回]"
-    )
-    if not re.fullmatch(declaration, "".join(parts[0].split())):
+    if not re.fullmatch(_DECLARATION, "".join(parts[0].split())):
         return None
     if len(parts) == 1:
         return text
-    negative = r"(?:退[货款回](?:时|后)?)?" + _NO_ACTION + _ACTION
-    negative += r"(?:(?:也|或|且|和)(?:" + _NO_ACTION + r")?" + _ACTION + r")*(?:优惠|权益)?"
-    if len(parts) == 2 and "部分" in parts[0] and re.fullmatch(negative, "".join(parts[1].split())):
+    if (
+        len(parts) == 2
+        and "部分" in parts[0]
+        and _NEGATIVE_POLICY.fullmatch("".join(parts[1].split()))
+    ):
         return parts[0]
     return None
 
 
 def refund_patch_allowed(rules, rid, *, single=True):
     found = False
-    for rule in rules:
-        if rule["type"] != "refund":
-            continue
+    for rule in refund_rules(rules):
         text = rule["text"]
         if rule["rule_id"] == rid:
             base = refund_base(text)
@@ -143,6 +162,7 @@ _KINDS = (
     ("threshold_off", r"满\s*\d+.{0,8}减|满减"),
     ("member_rate", r"会员.{0,16}折|\d+折|会员折扣"),
     ("coupon", r"直播券|优惠券|代金券|抵扣券"),
+    ("refund", r"保留原有?(?:优惠|权益|折扣)|(?:优惠|权益|折扣).{0,6}(?:保留|不变|有效)"),
 )
 _OFFERS = {"threshold_off", "member_rate", "coupon"}
 
@@ -165,7 +185,7 @@ def _kind(text):
 def _missing(rules):
     types = [r["type"] for r in rules]
     known = "\n".join(r["text"] for r in rules if not _UNCERTAIN.search(r["text"]))
-    refund = "；".join(r["text"] for r in rules if r["type"] == "refund")
+    refund = "；".join(r["text"] for r in refund_rules(rules))
     gaps = []
     if sum(t in _OFFERS for t in types) > 1:
         exclusive = exclusive_offers(known)
@@ -173,7 +193,7 @@ def _missing(rules):
             gaps.append("stacking_policy")
         if not exclusive and not re.search("先.{1,12}(后|再).{1,12}|按列示顺序", known):
             gaps.append("stacking_order")
-    if refund and not _NO_REFUND.search(known) and refund_recalculation(refund) is None:
+    if "refund" in types and not _NO_REFUND.search(known) and refund_recalculation(refund) is None:
         gaps.append("refund_recalculation")
     if not re.search(
         r"(单用户|每用户|每人|每位会员|每个用户|每位用户|同一用户).{0,10}(限|次|件)|限购\d+", known

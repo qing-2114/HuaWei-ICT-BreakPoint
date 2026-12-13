@@ -233,6 +233,13 @@ test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出�
     a => { a.brs_score_before = -1 },
     a => { a.brs_components_before.impact++ },
     a => { a.role_checks = { Retest: 'review' } },
+    a => { a.review_role = 'Retest' },
+    (a, r) => { r.review_role = 'Retest' },
+    a => { a.simulation_params.expected_orders++ },
+    a => { a.simulation_params.budget_cap_cents++ },
+    a => { a.simulation_params.random_seed++ },
+    (a, r) => { r.business_params.cost_ratio_bps = 6400 },
+    (a, r) => { r.simulation_params_before.expected_orders++; r.simulation_params.expected_orders++ },
     a => { a.business_params.cost_ratio_bps = 6400 },
     a => { a.random_seed++ },
     a => { a.raw_rule_text += '；退款时原优惠全部保留。' },
@@ -305,6 +312,15 @@ test('画布需五角色一致，完整配套结果也必须匹配实际提交�
   assert.equal(checkedReport(state), state)
   for (const edit of [
     s => { s.input.business_params.cost_ratio_bps = 6400 },
+    s => {
+      for (const view of [s.input, s.attack, s.retest]) view.business_params.cost_ratio_bps = 6400
+      assert.equal(s.attack.vulnerabilities[0].proof.input.items[0].cost, 18000)
+    },
+    s => {
+      delete s.attack.brs_basis
+      delete s.attack.role_checks
+      s.attack.review_role = 'Retest'
+    },
     s => { s.input.synthetic_state = { returns: { enforced: false } } },
     s => { s.attack.role_checks.Retest = 'review' },
     s => { delete s.attack.role_checks },

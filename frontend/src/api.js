@@ -140,6 +140,31 @@ function validateInput(data, body) {
     data.parsed_rules.every((r, i) => r.rule_id === 'R' + (i + 1)), '规则原文与解析条款')
 }
 
+function validateOrder(order, planId, params) {
+  const main = Array.isArray(order?.items) && order.items.filter(item => item?.sku === 'main')
+  const probe = order?.exploit_action === 'boundary' && /^boundary_R\d+_(\d+)$/u.exec(planId)
+  const price = probe ? Number(probe[1]) : params?.average_order_value_cents
+  const ratio = params?.cost_ratio_bps
+  check(main?.length === 1 && main[0].quantity === 1 && natural(price) && price > 0 &&
+    main[0].unit_price === price && natural(ratio) && ratio <= 10000, '主商品价格与成本比例')
+  const cost = Number((BigInt(price) * BigInt(ratio) + 5000n) / 10000n)
+  check(main[0].cost === cost && (!Object.hasOwn(main[0], 'cost_cents') || main[0].cost_cents === cost), '主商品成本')
+  if (order.exploit_action === 'budget') check(order.state?.capacity === params.budget_cap_cents, '预算容量')
+}
+
+function validateExposure(params, input) {
+  const business = input.business_params
+  check(params && business && params.expected_orders === business.expected_orders &&
+    params.random_seed === input.random_seed, '模拟订单数与种子')
+  if (params.has_budget_cap === false) {
+    const limits = input.raw_rule_text?.split(/[；;。\r\n]/u).filter(s => /预算|熔断/u.test(s))
+    check(params.budget_cap_cents == null && limits?.length &&
+      limits.every(s => /^(?:本次|本)?(?:活动)?预算(?:为)?(?:无上限|不限)$/u.test(s.replace(/\s/gu, ''))), '无上限预算条款')
+  } else {
+    check(params.has_budget_cap === true && params.budget_cap_cents === business.budget_cap_cents, '模拟预算上限')
+  }
+}
+
 function validateChaosAttack(data, body) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
@@ -147,17 +172,20 @@ function validateChaosAttack(data, body) {
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
   if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return
+  check(!data.review_role, '攻击待复核角色')
   check(data.status === 'completed' && data.error === null && data.can_retest === true &&
     data.vulnerabilities.every(v => v.status === 'verified') &&
     data.candidates.every(c => c.status === 'candidate'), '攻击状态与裁决')
   validateInput(data, body)
   validateScore(data, 'before')
   if (data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
-    check(data.execution_mode === 'agentarts_cloud' && !data.review_role &&
+    check(data.execution_mode === 'agentarts_cloud' &&
       same(data.role_checks, { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }), '画布角色裁决')
   }
   check(data.evidence_verified === true && data.attack_snapshot_id && vulnIds.size && vulnIds.size === data.vulnerabilities.length, '计划及快照')
   check(validCurve(data.hourly_loss_curve_before, data.max_loss_before_cents), '补丁前曲线')
+  validateExposure(data.simulation_params, body)
+  if (data.exposure_summary_before) validateExposure(data.exposure_summary_before.simulation_parameters, body)
   for (const row of data.vulnerabilities) {
     const plan = row.plan_snapshot
     check(row.evidence_complete && plan?.plan_id === row.plan_id && plan.rule_id === row.rule_id &&
@@ -166,6 +194,10 @@ function validateChaosAttack(data, body) {
     check(row.proof?.tool === 'simulate_promo_exploit' && row.proof.input?.currency === 'CNY' &&
       same(row.proof.input, plan.simulate_promo_exploit) && row.proof.output?.valid === true &&
       same(row.proof.output, row.recalculated), '攻击证据与复算结果')
+    validateOrder(row.proof.input, row.plan_id, body.business_params)
+    if (row.evidence?.request !== undefined) check(same(row.evidence.request, row.proof.input), '原始工具请求')
+    if (plan.estimate_financial_exposure) validateExposure(plan.estimate_financial_exposure, body)
+    if (data.attack_plans) check(same(data.attack_plans.find(p => p.plan_id === row.plan_id), plan), '攻击计划与工具输入')
   }
   check(data.loss_source === 'exploit_gain_cents' && data.simulation_params?.loss_per_order_cents ===
     Math.max(...data.vulnerabilities.map(v => v.proof.output.exploit_gain_cents)), '单笔敞口基数')
@@ -207,6 +239,7 @@ function checkSubmission(group, patches) {
 }
 
 function validateChaosRetest(data, body, attack) {
+  check(!data.review_role && !attack?.review_role, '复测待复核角色')
   if (data.status === 'failed' && data.error?.code === 'INVALID_INPUT') {
     throw new Error(`复测输入无效（${data.error.plan_id}）${data.error.message}`)
   }
@@ -216,6 +249,7 @@ function validateChaosRetest(data, body, attack) {
     data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
   check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
   check(data.random_seed === body.random_seed, '复测种子')
+  validateExposure(data.simulation_params_before, attack ?? data)
   check(['completed', 'needs_review', 'failed'].includes(data.status), '复测状态')
   const passed = data.status === 'completed'
   check(data.evidence_verified && data.retest_status === (passed ? 'passed' : 'failed'), '复测结论')
@@ -248,6 +282,7 @@ function validateChaosRetest(data, body, attack) {
     const residual = []
     for (const row of group.results) {
       const { verification: proof, simulation: sim, before, after, patch } = row
+      validateOrder(before, row.plan_id, (attack ?? data).business_params)
       if (attack) {
         const finding = attack.vulnerabilities.find(f => f.plan_id === row.plan_id)
         const rule = attack.parsed_rules.find(r => r.rule_id === row.rule_id)

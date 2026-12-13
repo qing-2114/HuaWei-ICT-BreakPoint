@@ -187,7 +187,6 @@ def confirm_scores(attack, workflow, cloud, pid):
                 },
                 pid,
             )
-            require(not cloud.get("review_role"), pid, "review_role")
         return
     if extended(workflow):
         score, normalized = compute_brs_components(
@@ -207,6 +206,7 @@ def confirm_scores(attack, workflow, cloud, pid):
 
 
 def confirm_findings(attack, label):
+    require(not attack.get("review_role"), label, "review_role")
     findings = attack["vulnerabilities"]
     verified = {v["plan_id"] for v in findings}
     candidates = attack["candidates"]
@@ -242,6 +242,7 @@ def confirm_attack(attack, workflow, cloud=None):
     findings = attack["vulnerabilities"]
     label = findings[0].get("plan_id") or "unknown"
     confirm_findings(attack, label)
+    require(not (cloud or {}).get("review_role"), label, "review_role")
     if attack.get("can_retest"):
         check_fields(attack, {"status": "completed", "error": None}, label)
         if cloud is None and attack["execution_mode"] == "agentarts_cloud":

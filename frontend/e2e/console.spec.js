@@ -15,6 +15,29 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('#status')).toHaveText('待启动')
 })
 
+test('主商品成本与表单不符或存在待复核角色时禁止复测与导出', async ({ page }) => {
+  for (const cost of [64, 60]) {
+    await page.selectOption('#preset', 'promo-demo-001')
+    await page.fill('#cost', String(cost))
+    await page.route('**/api/v1/chaos/attack', async route => {
+      const body = route.request().postDataJSON()
+      expect(body.business_params.cost_ratio_bps).toBe(cost * 100)
+      body.business_params.cost_ratio_bps = 6000
+      const response = await route.fetch({ postData: body })
+      const json = await response.json()
+      expect(json.can_retest).toBe(true)
+      expect(json.vulnerabilities[0].proof.input.items[0].cost).toBe(18000)
+      if (cost === 64) json.business_params.cost_ratio_bps = 6400
+      else json.review_role = 'Retest'
+      await route.fulfill({ response, json })
+    }, { times: 1 })
+    await page.click('#run')
+    await expect(page.locator('#error')).toContainText(cost === 64 ? '主商品成本' : '待复核角色')
+    await expect(page.locator('#retest')).toBeHidden()
+    for (const button of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + button + ']')).toBeDisabled()
+  }
+})
+
 test('默认攻防工作流模式：预置主案例攻防、两轮累计退货闭环与导出', async ({ page }, info) => {
   test.setTimeout(60000)
   await fits(page)

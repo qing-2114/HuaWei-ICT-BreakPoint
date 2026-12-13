@@ -1233,6 +1233,12 @@ def test_log_only_then_single_refund_recheck():
     ("name", "suffix", "loss"),
     [
         ("promo-demo-001", "；退款时原优惠全部保留。", 1200),
+        ("promo-demo-001", "，退款无需重算优惠；退款时严禁重算优惠。", 1200),
+        ("promo-demo-001", "，退款无需重算优惠；退款时不允许重算优惠。", 1200),
+        ("promo-demo-001", "；活动预算不限，原优惠全部保留。", 1200),
+        ("promo-demo-001", "；退款时重算优惠；活动预算不限，保留原优惠。", 1200),
+        ("promo-demo-001", "；退款时重算优惠，退款方式另议。", 1200),
+        ("promo-demo-001", "；退款时重算优惠，但不得扣回优惠。", 1200),
         ("promo-demo-001", "，退款后原权益不变。", 1200),
         ("promo-cumulative-returns", "，退款无需重算优惠。", 2600),
         ("promo-cumulative-returns", "，退款时原优惠全部保留。", 2600),
@@ -1282,7 +1288,7 @@ def test_custom_runtime_rejects_contradictory_findings(asynchronous):
 
     body = dict(MAIN_ATTACK, scenario_id="custom-verdict")
     original = ChaosOrchestrator().run_attack(body)
-    for case in ("failed", "error", "candidate", "overlap"):
+    for case in ("failed", "error", "candidate", "overlap", "review_role"):
         raw = deepcopy(original)
         if case == "failed":
             raw["status"] = "failed"
@@ -1290,6 +1296,8 @@ def test_custom_runtime_rejects_contradictory_findings(asynchronous):
             raw["error"] = {"code": "EVIDENCE_CONFLICT"}
         elif case == "candidate":
             raw["vulnerabilities"][0]["status"] = "candidate"
+        elif case == "review_role":
+            raw["review_role"] = "Retest"
         else:
             raw["candidates"].append({"status": "candidate", "plan_id": "refund"})
         scope = f"verdict-{case}-{asynchronous}"
