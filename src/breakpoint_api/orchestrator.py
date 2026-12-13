@@ -14,6 +14,7 @@ from breakpoint_api.evidence import (
     compute_brs_components,
     confirm_attack,
     confirm_cloud,
+    confirm_ready,
     evaluate_round,
     require,
     suggestion,
@@ -254,7 +255,7 @@ def _normalize_extended_attack(report, workflow_input):
                     "rule_id": row["rule_id"],
                     "title": f"{plan.get('strategy', 'promo')} 策略复现套利差额",
                     "severity": "high",
-                    "status": "verified",
+                    "status": row.get("status"),
                     "steps": plan.get("steps", []),
                     "precondition": "；".join(plan.get("preconditions", [])),
                     "proof": proof,
@@ -458,7 +459,7 @@ def _normalize_cloud_response(cloud_data, workflow_input):
                         else "AgentArts 云端已验证漏洞"
                     ),
                     "severity": row.get("severity", "high"),
-                    "status": "verified",
+                    "status": row.get("status"),
                     "steps": steps,
                     "precondition": precondition,
                     "proof": {
@@ -514,7 +515,7 @@ def _normalize_cloud_response(cloud_data, workflow_input):
         "source": "AGENTARTS_CLOUD",
         "execution_mode": "agentarts_cloud",
         "status": "completed" if vulnerabilities and patches else status,
-        "error": None if vulnerabilities else error,
+        "error": None if vulnerabilities and patches else error,
         "random_seed": cloud_data.get("random_seed", workflow_input["request"]["random_seed"]),
         "business_params": cloud_data.get(
             "business_params", workflow_input["request"]["business_params"]
@@ -779,6 +780,13 @@ class ChaosOrchestrator:
                 elif attack["can_retest"]:
                     require(cloud is None, next(iter(plans)), "missing retest")
                     attack["blue_patches"] = [suggestion(attack, p, 1) for p in plans.values()]
+                if attack["can_retest"]:
+                    confirm_ready(attack, plans)
+                    attack.update(
+                        raw_rule_text=workflow["request"]["raw_rule_text"],
+                        scenario_type=workflow["request"]["scenario_type"],
+                        synthetic_state=deepcopy(workflow.get("synthetic_state")),
+                    )
             elif attack["can_retest"] or (cloud and cloud.get("retest_status") == "passed"):
                 raise EvidenceConflict("unknown", "missing plans")
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -802,8 +810,13 @@ class ChaosOrchestrator:
                 ),
             )
             for item in attack["vulnerabilities"]:
+                item["status"] = "conflict"
                 item["evidence_complete"] = False
                 item.setdefault("evidence_gaps", []).append(str(exc))
+        if not attack["can_retest"]:
+            plans = {}
+            replay = []
+            attack["evidence_verified"] = False
         with self._lock:
             if self._generations[key] != generation:
                 raise OrchestratorError("STALE_SNAPSHOT", "已有更新的攻击请求，丢弃旧结果", 409)
@@ -883,7 +896,21 @@ class ChaosOrchestrator:
         if is_replay:
             history = deepcopy(replay)
         else:
-            history = [*snap["history"], evaluate_round(snap["plans"], active, number)]
+            try:
+                history = [*snap["history"], evaluate_round(snap["plans"], active, number)]
+            except EvidenceConflict as exc:
+                return {
+                    "scenario_id": attack["scenario_id"],
+                    "attack_snapshot_id": attack["attack_snapshot_id"],
+                    "status": "failed",
+                    "retest_status": "failed",
+                    "can_retry": False,
+                    "error": {
+                        "code": "INVALID_INPUT",
+                        "plan_id": exc.plan_id,
+                        "message": exc.reason,
+                    },
+                }
         group = history[-1]
         worst = worst_result(group)
         v = group["verification"]
@@ -971,6 +998,10 @@ class ChaosOrchestrator:
                 "execution_mode",
                 "random_seed",
                 "business_params",
+                "raw_rule_text",
+                "scenario_type",
+                "synthetic_state",
+                "brs_components_before",
                 "disclaimer",
                 "trace_ref",
                 "brs_score_before",
@@ -1070,6 +1101,13 @@ class ChaosOrchestrator:
                 raise OrchestratorError("STALE_SNAPSHOT", "存在多个攻击版本，请提供快照 ID", 409)
             if payload.get("attack_snapshot_id", snapshot) != snapshot:
                 raise OrchestratorError("STALE_SNAPSHOT", "攻击快照已过期，请重新发起复测", 409)
+            if live["plans"] or live["attack"].get("can_retest"):
+                try:
+                    confirm_ready(live["attack"], live["plans"])
+                except (ValueError, TypeError, AttributeError, KeyError) as exc:
+                    raise OrchestratorError(
+                        "EVIDENCE_CONFLICT", "攻击快照与已验证计划冲突"
+                    ) from exc
             request = [scope, sid, version, snapshot, seed, patches]
             cache_key = (
                 (scope, "explicit", explicit)

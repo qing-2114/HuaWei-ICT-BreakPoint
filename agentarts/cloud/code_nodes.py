@@ -126,7 +126,6 @@ p_helpers = p[: p.index("def _validate(")]
 cov_plans = cov[cov.index("TRIGGER =") : cov.index("def simulate_plans")]
 policy = (
     """import re
-from typing import Optional
 def deepcopy(a):
     return json.loads(pack(a))
 SIM='simulate_promo_exploit'
@@ -306,7 +305,6 @@ return {'state':pack(d),'task':task}
 """)
 patchlib = (
     """import re
-from typing import Optional
 def deepcopy(a):
     return json.loads(pack(a))
 SIM='simulate_promo_exploit'
@@ -362,10 +360,16 @@ def test_round(d):
         row['patch']=bind_action(row['patch'], d['rule_version'], 'v'+str(int(d['rule_version'][1:])+1+d['retry_count']))
         after=apply_action(before,row['patch'])
         row['after']=after
-        normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y) if row["patch"]["parameters"] else x) for x,y in NORMAL]
-        payload=dict(attack_before=before,attack_after=after,normal_user_scenarios=normals,ux_threshold=0.80)
-        v=verify_rule_patch(payload)
-        a=simulate_promo_exploit(after)
+        try:
+            normals=normal_pairs(before,after) if d.get('extended') else [dict(before=x,after=dict(x,refund_policy=y) if row["patch"]["parameters"] else x) for x,y in NORMAL]
+            payload=dict(attack_before=before,attack_after=after,normal_user_scenarios=normals,ux_threshold=0.80)
+            v=verify_rule_patch(payload)
+            a=simulate_promo_exploit(after)
+        except ValueError as exc:
+            d.update(status='failed',error=verification_error(pid,exc),blue_patches=[],rounds=[],vulnerabilities=[])
+            for key in ('verification','simulation_after','patch_version'):
+                d.pop(key,None)
+            return [],0
         d['tool_trace'].extend(['verify_rule_patch','simulate_promo_exploit'])
         row['verification']=v
         row['simulation']=a

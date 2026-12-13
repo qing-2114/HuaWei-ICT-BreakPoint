@@ -206,9 +206,55 @@ def confirm_scores(attack, workflow, cloud, pid):
     require(not attack.get("role_checks"), pid, "unexpected role_checks")
 
 
+def confirm_findings(attack, label):
+    findings = attack["vulnerabilities"]
+    verified = {v["plan_id"] for v in findings}
+    candidates = attack["candidates"]
+    require(
+        verified
+        and len(verified) == len(findings)
+        and all(v.get("status") == "verified" for v in findings),
+        label,
+        "verified findings",
+    )
+    require(
+        isinstance(candidates, list)
+        and all(
+            c.get("status") == "candidate" and c["plan_id"] not in verified for c in candidates
+        ),
+        label,
+        "candidate overlap",
+    )
+    return verified
+
+
+def confirm_ready(attack, plans):
+    label = next(iter(plans), "unknown")
+    check_fields(
+        attack,
+        {"status": "completed", "error": None, "can_retest": True, "evidence_verified": True},
+        label,
+    )
+    require(confirm_findings(attack, label) == set(plans), label, "verified plan set")
+
+
 def confirm_attack(attack, workflow, cloud=None):
     findings = attack["vulnerabilities"]
     label = findings[0].get("plan_id") or "unknown"
+    confirm_findings(attack, label)
+    if attack.get("can_retest"):
+        check_fields(attack, {"status": "completed", "error": None}, label)
+        if cloud is None and attack["execution_mode"] == "agentarts_cloud":
+            check_fields(
+                attack,
+                {
+                    "raw_rule_text": workflow["request"]["raw_rule_text"],
+                    "synthetic_state": workflow.get("synthetic_state"),
+                    "scenario_type": workflow["request"]["scenario_type"],
+                    "evidence_verified": True,
+                },
+                label,
+            )
     rules, plans = scenario_plans(workflow)
     check_fields(
         attack,
@@ -248,7 +294,6 @@ def confirm_attack(attack, workflow, cloud=None):
         v["plan_snapshot"] = deepcopy(plan)
         v["recalculated"] = simulate_promo_exploit(plan["simulate_promo_exploit"])
     attack["attack_plans"] = plans
-    attack["evidence_verified"] = True
     peak = attack["max_loss_before_cents"]
     b = attack["business_params"]
     basis = dict(
@@ -280,6 +325,7 @@ def confirm_attack(attack, workflow, cloud=None):
         "simulation_params",
     )
     confirm_scores(attack, workflow, cloud, label)
+    attack["evidence_verified"] = True
     attack["exposure_summary_before"] = exposure
     attack["simulation_params"] = basis
     return {k: by_id[k] for k in confirmed}
@@ -325,14 +371,19 @@ def evaluate_round(plans, patches, number):
         before = plan["simulate_promo_exploit"]
         patch = patches[pid]
         after = before if not patch["parameters"] else apply_action(before, patch)
-        inputs = {
-            "attack_before": before,
-            "attack_after": after,
-            "normal_user_scenarios": normal_pairs(before, after),
-            "ux_threshold": 0.8,
-        }
-        verification = verify_rule_patch(inputs)
-        simulation = simulate_promo_exploit(after)
+        try:
+            inputs = {
+                "attack_before": before,
+                "attack_after": after,
+                "normal_user_scenarios": normal_pairs(before, after),
+                "ux_threshold": 0.8,
+            }
+            verification = verify_rule_patch(inputs)
+            simulation = simulate_promo_exploit(after)
+        except ValueError as exc:
+            raise EvidenceConflict(
+                pid, f"verify_rule_patch.normal_user_scenarios / attack_after: {exc}"
+            ) from exc
         rows.append(
             {
                 "plan_id": pid,
@@ -457,7 +508,7 @@ def confirm_cloud(cloud, attack, plans):
         },
         pid,
     )
-    require((cloud.get("error") or {}).get("code") == code, pid, "error")
+    check_fields(cloud, {"error": {"code": code} if code else None}, pid)
     after = cloud["max_loss_after_cents"]
     params = dict(attack["simulation_params"], loss_per_order_cents=worst[attack["loss_source"]])
     summary = cloud["exposure_summary_after"]

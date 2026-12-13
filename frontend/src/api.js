@@ -111,13 +111,51 @@ function validCurve(points, peak) {
     points.every((x, i) => natural(x) && x >= (points[i - 1] ?? 0))
 }
 
-function validateChaosAttack(data) {
+function validateScore(data, phase) {
+  const score = data['brs_score_' + phase]
+  const parts = data['brs_components_' + phase]
+  const keys = Object.hasOwn(parts ?? {}, 'financial_exposure_score')
+    ? ['financial_exposure_score', 'exploitability_score', 'impact_scope_score', 'evidence_confidence_score']
+    : ['exposure', 'exploitability', 'impact', 'confidence']
+  check(parts && Object.keys(parts).length === keys.length && keys.every(k => Object.hasOwn(parts, k)), 'BRS 分项')
+  const values = keys.map(k => parts[k])
+  if (phase === 'before' && score === null && values.every(x => x === null)) return
+  const weights = [35, 25, 20, 20]
+  check([score, ...values].every(n => Number.isFinite(n) && n >= 0 && n <= 100) &&
+    score === Math.round(values.reduce((sum, v, i) => sum + v * weights[i], 0)) / 100, 'BRS 评分与分项')
+}
+
+function validateInput(data, body) {
+  check(body && typeof body.raw_rule_text === 'string' && body.business_params && natural(body.random_seed) &&
+    data.rule_version === 'v1' && data.execution_mode === (body.execution_mode ?? 'local_mcp') &&
+    (!body.scenario_id || data.scenario_id === body.scenario_id) &&
+    data.scenario_type === (body.scenario_type ?? 'ecommerce_promo') &&
+    data.raw_rule_text === body.raw_rule_text && data.random_seed === body.random_seed &&
+    same(data.business_params, body.business_params) && Object.hasOwn(data, 'synthetic_state') &&
+    same(data.synthetic_state, body.synthetic_state ?? null), '请求与攻击快照')
+  const trimPeriod = /[；;]/u.test(body.raw_rule_text)
+  const clauses = body.raw_rule_text.split(/[；;\r\n]|(?<=。)/u)
+    .map(s => trimPeriod ? s.replace(/^[\s。]+|[\s。]+$/gu, '') : s.trim()).filter(Boolean)
+  check(same(data.parsed_rules?.map(r => r.text), clauses) &&
+    data.parsed_rules.every((r, i) => r.rule_id === 'R' + (i + 1)), '规则原文与解析条款')
+}
+
+function validateChaosAttack(data, body) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
   check(Array.isArray(data.vulnerabilities) && Array.isArray(data.candidates), '漏洞与候选数组')
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
-  if (data.status !== 'completed' && !data.can_retest) return
+  if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return
+  check(data.status === 'completed' && data.error === null && data.can_retest === true &&
+    data.vulnerabilities.every(v => v.status === 'verified') &&
+    data.candidates.every(c => c.status === 'candidate'), '攻击状态与裁决')
+  validateInput(data, body)
+  validateScore(data, 'before')
+  if (data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
+    check(data.execution_mode === 'agentarts_cloud' && !data.review_role &&
+      same(data.role_checks, { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }), '画布角色裁决')
+  }
   check(data.evidence_verified === true && data.attack_snapshot_id && vulnIds.size && vulnIds.size === data.vulnerabilities.length, '计划及快照')
   check(validCurve(data.hourly_loss_curve_before, data.max_loss_before_cents), '补丁前曲线')
   for (const row of data.vulnerabilities) {
@@ -169,6 +207,11 @@ function checkSubmission(group, patches) {
 }
 
 function validateChaosRetest(data, body, attack) {
+  if (data.status === 'failed' && data.error?.code === 'INVALID_INPUT') {
+    throw new Error(`复测输入无效（${data.error.plan_id}）${data.error.message}`)
+  }
+  validateScore(data, 'before')
+  validateScore(data, 'after')
   check(data.scenario_id === body.scenario_id && data.attack_snapshot_id &&
     data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
   check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
@@ -248,7 +291,8 @@ function validateChaosRetest(data, body, attack) {
   const after = data.max_loss_after_cents
   check(validCurve(data.hourly_loss_curve_before, before) && validCurve(data.hourly_loss_curve_after, after), '累计敞口曲线')
   if (attack) check(attack.evidence_verified && attack.can_retest && data.attack_snapshot_id === attack.attack_snapshot_id &&
-    ['scenario_id', 'random_seed', 'business_params', 'brs_score_before', 'hourly_loss_curve_before'].every(k => same(attack[k], data[k])) &&
+    ['scenario_id', 'scenario_type', 'execution_mode', 'raw_rule_text', 'synthetic_state', 'random_seed', 'business_params',
+      'brs_score_before', 'brs_components_before', 'hourly_loss_curve_before'].every(k => same(attack[k], data[k])) &&
     same(attack.simulation_params, data.simulation_params_before), '攻击快照口径')
   const loss = Math.max(...data.rounds.at(-1).results.map(x => x.simulation.exploit_gain_cents))
   check(data.loss_source === 'exploit_gain_cents' && same(data.simulation_params,
@@ -271,7 +315,7 @@ export function checkedReport(state) {
   const { mode, attack, retest } = state
   if (!attack || mode === 'mock' || mode === 'api') return state
   try {
-    validateChaosAttack(attack)
+    validateChaosAttack(attack, { ...state.input, execution_mode: mode === 'agentarts' ? 'agentarts_cloud' : 'local_mcp' })
     if (attack.error?.code === 'EVIDENCE_CONFLICT') throw new Error('证据冲突，需人工复核')
     if (retest) validateChaosRetest(retest, state.submission ?? retestRequest(attack), attack)
     return state
@@ -329,7 +373,7 @@ export async function chaosRequest(action, body, base = '', timeout = 60000, sco
     headers: { 'Content-Type': 'application/json', 'X-Caller-Scope': scope },
     body: JSON.stringify(body)
   }, timeout)
-  if (action === 'attack') validateChaosAttack(data)
+  if (action === 'attack') validateChaosAttack(data, body)
   else validateChaosRetest(data, body)
   return data
 }
@@ -350,7 +394,7 @@ export async function chaosJob(action, body, base = '', { timeout = 120000, inte
     }, 15000)
     if (onProgress) onProgress(job)
     if (job.job_status === 'completed') {
-      if (action === 'attack') validateChaosAttack(job.result)
+      if (action === 'attack') validateChaosAttack(job.result, body)
       else validateChaosRetest(job.result, body)
       return job.result
     }

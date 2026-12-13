@@ -1,7 +1,11 @@
+import ast
 import json
+import subprocess
 import unittest
 from collections import Counter
 from copy import deepcopy
+from pathlib import Path
+from unittest import mock
 
 from agentarts.cloud.code_nodes import bench, req
 from agentarts.cloud.snapshot import MANIFEST, checked_sources, project
@@ -68,6 +72,60 @@ class SnapshotTests(unittest.TestCase):
             values[key] = result
         self.fail("Missing End")
         return {}
+
+    def test_python39_sandbox_sources(self):
+        attributes = (
+            "Random add append casefold category ceil copy dumps end endswith extend finditer "
+            "fromkeys fullmatch gauss get index intersection isalnum isfinite isspace items join "
+            "keys ljust loads normalize pop rstrip search setdefault sort split sqrt start "
+            "startswith strip sub translate update upper values"
+        )
+        allowed = set(attributes.split())
+        python = Path("/usr/bin/python3")
+        load39 = python.is_file() and subprocess.check_output([python, "-V"], text=True).startswith(
+            "Python 3.9."
+        )
+        sources = checked_sources(CHAIN)
+        self.assertEqual(len(sources), 13)
+        for key, source in sources.items():
+            with self.subTest(node=key):
+                tree = ast.parse(source, filename=key, feature_version=(3, 9))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Attribute):
+                        self.assertIn(node.attr, allowed, f"{key}:{node.lineno}")
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        annotation = node.returns
+                    elif isinstance(node, (ast.arg, ast.AnnAssign)):
+                        annotation = node.annotation
+                    else:
+                        continue
+                    if annotation:
+                        self.assertFalse(
+                            any(isinstance(x, ast.BitOr) for x in ast.walk(annotation)),
+                            ast.unparse(annotation),
+                        )
+                if load39:
+                    subprocess.run(
+                        [
+                            python,
+                            "-B",
+                            "-c",
+                            "import sys; exec(sys.stdin.read()); assert callable(main)",
+                        ],
+                        input=source,
+                        encoding="utf-8",
+                        check=True,
+                    )
+
+    def test_verify_invalid_sample_reports_plan(self):
+        namespace = self.nodes["node_verify"].__globals__
+        invalid = mock.Mock(side_effect=ValueError("items[0].unit_price"))
+        with mock.patch.dict(namespace, verify_rule_patch=invalid):
+            report = self.replay(req["raw_rule_text"])
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["error"]["plan_id"], "refund")
+        self.assertIn("normal_user_scenarios", report["error"]["message"])
+        self.assertEqual(report["rounds"], [])
 
     def test_typed_graph(self):
         self.assertEqual(

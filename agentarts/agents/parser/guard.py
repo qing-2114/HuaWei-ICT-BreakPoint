@@ -81,12 +81,53 @@ def permits_refund(clauses):
     )
 
 
-def refund_recalculation(text: str) -> bool | None:
+def refund_recalculation(text):
     compact = "".join(text.split())
-    if _UNCERTAIN.search(compact):
-        return None
-    switches = {match[1] is None for match in _REFUND_POLICY.finditer(compact)}
+    switches = set()
+    for clause in re.split("[；;，,。]", compact):
+        if _UNCERTAIN.search(clause) or re.search(
+            r"(?:优惠|权益|折扣).{0,6}(?:保留|不变|有效)|(?:保留|仍享|继续享受)(?:原有?)?(?:优惠|权益|折扣)",
+            clause,
+        ):
+            return None
+        actions = {match[1] is None for match in _REFUND_POLICY.finditer(clause)}
+        if not actions and re.search("优惠|权益|折扣|保留|继续享|仍享", clause):
+            return None
+        switches.update(actions)
     return switches.pop() if len(switches) == 1 else None
+
+
+def refund_base(text):
+    parts = re.split("[，,]", text.rstrip("。"))
+    declaration = (
+        r"(?:本活动|订单|用户|商品)?(?:支持|允许|接受|可以?|可申请)"
+        r"(?:部分|多次|分次|累计)退[货款回]"
+    )
+    if not re.fullmatch(declaration, "".join(parts[0].split())):
+        return None
+    if len(parts) == 1:
+        return text
+    negative = r"(?:退[货款回](?:时|后)?)?" + _NO_ACTION + _ACTION
+    negative += r"(?:(?:也|或|且|和)(?:" + _NO_ACTION + r")?" + _ACTION + r")*(?:优惠|权益)?"
+    if len(parts) == 2 and "部分" in parts[0] and re.fullmatch(negative, "".join(parts[1].split())):
+        return parts[0]
+    return None
+
+
+def refund_patch_allowed(rules, rid, *, single=True):
+    found = False
+    for rule in rules:
+        if rule["type"] != "refund":
+            continue
+        text = rule["text"]
+        if rule["rule_id"] == rid:
+            base = refund_base(text)
+            if base is None or (not single and base != text):
+                return False
+            found = True
+        elif refund_recalculation(text) is not True:
+            return False
+    return found
 
 
 _KINDS = (

@@ -1,6 +1,7 @@
 import re
 
-from agentarts.agents.parser.guard import parse_fixture
+from agentarts.agents.parser.guard import parse_fixture, refund_patch_allowed
+from agentarts.agents.policy import render_patch
 from agentarts.contracts.validation import validate
 from agentarts.knowledge.search import retrieve
 from agentarts.scripts.safety_scan import sensitive
@@ -22,6 +23,7 @@ else:
     )
 
 simulate_promo_exploit = promo.simulate_promo_exploit
+MAX_AMOUNT = promo.MAX_AMOUNT
 verify_rule_patch = promo.verify_rule_patch
 estimate_financial_exposure = risk.estimate_financial_exposure
 calculate_risk_metrics = risk.calculate_risk_metrics
@@ -254,7 +256,7 @@ def build_plans(d):
                         values.setdefault("order", ids)
             if name in ("user", "claim"):
                 limit = re.search(r"限[购用领]([0-9]+|一)(次|件|张)", text)
-                if limit and values.get("limit") != int(limit[1].replace("一", "1")):
+                if limit and values.get("limit") != (1 if limit[1] == "一" else int(limit[1])):
                     gap = "LIMIT_MISMATCH" if "limit" in values else ""
             if (
                 name == "budget"
@@ -359,7 +361,15 @@ def judge_plans(d):
 def make_patch(d, plan, retry):
     name = plan["strategy"]
     rid = plan["rule_id"]
-    text = next(r["text"] for r in d["parser"]["parsed_rules"] if r["rule_id"] == rid)
+    rules = d["parser"]["parsed_rules"]
+    text = next(r["text"] for r in rules if r["rule_id"] == rid)
+    if name == "returns" and not refund_patch_allowed(rules, rid, single=False):
+        return dict(
+            plan_id=plan["plan_id"],
+            target_rule_id=rid,
+            operation="retain_refund",
+            **render_patch(text, "retain_refund"),
+        )
     mechanism = ACTIONS[name][3]
     if retry:
         mechanism += "，以累计应退减去历史实退，并核对已扣回金额"
@@ -374,8 +384,7 @@ def make_patch(d, plan, retry):
     }
 
 
-def bind_action(patch, original_version, version):
-    operation = patch["operation"]
+def action_parameters(operation):
     if operation == "retain_refund":
         parameters = {}
     elif operation in ("recalculate_refund", "recheck_single_refund"):
@@ -384,12 +393,17 @@ def bind_action(patch, original_version, version):
         parameters = {"enforced": True}
         if operation == "cumulative":
             parameters["cumulative"] = True
+    return parameters
+
+
+def bind_action(patch, original_version, version):
+    operation = patch["operation"]
     return dict(
         patch,
         original_rule_version=original_version,
         suggestion_id=":".join([original_version, version, patch["plan_id"], operation]),
         suggestion_version=version,
-        parameters=parameters,
+        parameters=action_parameters(operation),
         normalized_text=patch["after_text"].strip(),
     )
 
@@ -451,10 +465,13 @@ def normal_pairs(before, after):
     if action == "boundary":
         return boundary_pairs(after["state"]["enforced"])
     cases = []
+    total = sum(x["unit_price"] * x["quantity"] for x in before["items"])
+    headroom = (MAX_AMOUNT - total) // before["items"][0]["quantity"]
     for i in range(5):
         state = dict(before["state"])
         items = [dict(x) for x in before["items"]]
-        items[0]["unit_price"] += i
+        items[0]["unit_price"] += i - max(0, 4 - headroom)
+        items[0]["cost"] = min(items[0]["cost"], items[0]["unit_price"])
         if action in ("claim", "user"):
             state.update(used=0)
         elif action in ("stock", "budget"):
@@ -481,6 +498,14 @@ def normal_pairs(before, after):
     return cases
 
 
+def verification_error(pid, exc):
+    return {
+        "code": "INVALID_INPUT",
+        "plan_id": pid,
+        "message": f"verify_rule_patch.normal_user_scenarios / attack_after: {exc}",
+    }
+
+
 def verify_plans(d):
     remaining = []
     results = {}
@@ -488,30 +513,35 @@ def verify_plans(d):
         p = proof["plan"]
         pid = p["plan_id"]
         before = p["simulate_promo_exploit"]
-        after = dict(before, state=dict(before["state"], enforced=True))
-        if p["strategy"] == "returns" and before["state"]["enforced"]:
-            after["cumulative"] = True
-        results[pid] = {"plan": p, "after": after}
+        results[pid] = {"plan": p, "after": before}
     for index in range(2):
         patches = []
         for pid, row in results.items():
             plan, after = row["plan"], row["after"]
             before = plan["simulate_promo_exploit"]
-            if index:
-                if pid not in remaining or plan["strategy"] != "returns" or after.get("cumulative"):
-                    continue
-                after = row["after"] = dict(after, cumulative=True)
-            patch = make_patch(d, plan, after.get("cumulative", False))
+            if index and (
+                pid not in remaining or plan["strategy"] != "returns" or after.get("cumulative")
+            ):
+                continue
+            retry = plan["strategy"] == "returns" and (index > 0 or before["state"]["enforced"])
+            patch = make_patch(d, plan, retry)
+            after = row["after"] = apply_action(
+                before, {"parameters": action_parameters(patch["operation"])}
+            )
             patches.append(patch)
             row["patch"] = patch
-            args = {
-                "attack_before": before,
-                "attack_after": after,
-                "normal_user_scenarios": normal_pairs(before, after),
-                "ux_threshold": 0.8,
-            }
-            row["verification"] = verify_rule_patch(args)
-            row["simulation"] = simulate_promo_exploit(after)
+            try:
+                args = {
+                    "attack_before": before,
+                    "attack_after": after,
+                    "normal_user_scenarios": normal_pairs(before, after),
+                    "ux_threshold": 0.8,
+                }
+                row["verification"] = verify_rule_patch(args)
+                row["simulation"] = simulate_promo_exploit(after)
+            except ValueError as exc:
+                d["error"] = verification_error(pid, exc)
+                return
             d["tool_trace"].extend(["verify_rule_patch", "simulate_promo_exploit"])
         if not patches:
             break
@@ -614,6 +644,8 @@ def audit(payload):
     if d["proofs"]:
         estimate(d, "before", d["proof"]["result"]["exploit_gain_cents"])
         verify_plans(d)
+        if d["error"]:
+            return {"status": "failed", "error": d["error"], "retest_status": "not_run"}
         estimate(d, "after", d["simulation_after"]["exploit_gain_cents"])
         metrics = calculate_risk_metrics(
             {

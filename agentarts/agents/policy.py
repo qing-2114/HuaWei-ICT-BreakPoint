@@ -7,6 +7,8 @@ from agentarts.agents.parser.guard import (
     exclusive_offers,
     parse_fixture,
     permits_refund,
+    refund_base,
+    refund_patch_allowed,
     refund_recalculation,
     uncapped_budget,
     validate_parse,
@@ -326,15 +328,17 @@ def render_patch(before, operation):
             "mechanism": "退款约定冲突或未定，保留原政策并转人工复核",
             "business_impact": "需统一全部退款条款后重新评估",
         }
-    revision = "本款退款处理修订为" if refund_recalculation(before) is False else ""
-    suffix = "（" + revision + "部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）"
+    base = refund_base(before)
+    if base is None:
+        raise ValueError("退款条款需人工复核")
+    suffix = "（部分退货按保留商品重算优惠，仅扣回不再符合条件的优惠差额）"
     if operation == "recheck_single_refund":
         suffix += "（仅复核单次退款，不覆盖分批退货）"
     elif operation != "recalculate_refund":
         raise ValueError("未知补丁操作")
     return {
         "before_text": before,
-        "after_text": before + suffix,
+        "after_text": base + suffix,
         "mechanism": "仅对部分退货复核剩余商品应享优惠",
         "business_impact": "需向退货用户展示重算依据及扣回明细",
     }
@@ -342,16 +346,7 @@ def render_patch(before, operation):
 
 def refund_operation(rules, rid, retry):
     operation = "recheck_single_refund" if retry else "recalculate_refund"
-    clauses = []
-    for rule in rules:
-        if rule["type"] != "refund":
-            continue
-        text = rule["text"]
-        if rule["rule_id"] == rid:
-            updated = render_patch(text, operation)["after_text"]
-            text = updated[len(text) :] if refund_recalculation(text) is False else updated
-        clauses.append(text)
-    return operation if refund_recalculation("；".join(clauses)) is True else "retain_refund"
+    return operation if refund_patch_allowed(rules, rid) else "retain_refund"
 
 
 def _blue(payload):

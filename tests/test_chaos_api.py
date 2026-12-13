@@ -1227,3 +1227,136 @@ def test_log_only_then_single_refund_recheck():
     assert second["blue_patches"] == second["rounds"][1]["patches"]
     assert "仅复核单次退款" in second["blue_patches"][0]["after_text"]
     assert second["proof"]["input"]["refund_policy"] == {"recalculate_or_claw_back_benefit": True}
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix", "loss"),
+    [
+        ("promo-demo-001", "；退款时原优惠全部保留。", 1200),
+        ("promo-demo-001", "，退款后原权益不变。", 1200),
+        ("promo-cumulative-returns", "，退款无需重算优惠。", 2600),
+        ("promo-cumulative-returns", "，退款时原优惠全部保留。", 2600),
+    ],
+)
+def test_refund_conflicts_keep_original_policy(canvas_cases, name, suffix, loss):
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    original = canvas_cases[name][0]
+    body = dict(original, raw_rule_text=original["raw_rule_text"][:-1] + suffix)
+    raw = replay_body(body)
+    assert raw["status"] == "needs_review"
+    assert raw["merchant_loss_after_cents"] == raw["merchant_loss_before_cents"] == loss
+    for mode in ("local_mcp", "agentarts_cloud"):
+        runner = ChaosOrchestrator()
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            attack = runner.run_attack(dict(body, execution_mode=mode))
+        result = runner.run_retest(resubmit(attack))
+        if result["can_retry"]:
+            result = runner.run_retest(
+                dict(resubmit(attack, "retry"), patches=result["next_patches"])
+            )
+        assert result["retest_status"] == "failed"
+        assert result["post_patch_loss_cents"] == loss
+        for group in result["rounds"]:
+            row = group["results"][0]
+            assert row["before"] == row["after"]
+            assert row["patch"]["operation"] == "retain_refund"
+            assert row["patch"]["after_text"] == row["patch"]["before_text"]
+
+
+def test_single_refund_replaces_known_denial(canvas_cases):
+    original = canvas_cases["promo-demo-001"][0]
+    body = dict(original, raw_rule_text=original["raw_rule_text"][:-1] + "，退款无需重算优惠。")
+    report = replay_body(body)
+    patch_row = report["blue_patches"][0]
+    assert "无需重算" in patch_row["before_text"] and "无需重算" not in patch_row["after_text"]
+    assert "重算优惠" in patch_row["after_text"]
+    assert report["retest_status"] == "passed"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_custom_runtime_rejects_contradictory_findings(asynchronous):
+    from copy import deepcopy
+
+    from breakpoint_api.orchestrator import ChaosOrchestrator
+
+    body = dict(MAIN_ATTACK, scenario_id="custom-verdict")
+    original = ChaosOrchestrator().run_attack(body)
+    for case in ("failed", "error", "candidate", "overlap"):
+        raw = deepcopy(original)
+        if case == "failed":
+            raw["status"] = "failed"
+        elif case == "error":
+            raw["error"] = {"code": "EVIDENCE_CONFLICT"}
+        elif case == "candidate":
+            raw["vulnerabilities"][0]["status"] = "candidate"
+        else:
+            raw["candidates"].append({"status": "candidate", "plan_id": "refund"})
+        scope = f"verdict-{case}-{asynchronous}"
+        with patch("breakpoint_api.orchestrator.invoke_workflow", return_value=raw):
+            code, attack = submit(
+                "attack", dict(body, execution_mode="agentarts_cloud"), scope, asynchronous
+            )
+        assert code == 200 and attack["error"]["code"] == "EVIDENCE_CONFLICT"
+        assert not attack["evidence_verified"] and not attack["can_retest"]
+        request = dict(resubmit(attack), patches=original["blue_patches"])
+        code, result = submit("retest", request, scope, asynchronous)
+        assert code == 422 and result["detail"]["code"] == "EVIDENCE_CONFLICT"
+
+
+def test_invalid_snapshot_cannot_replay_cached_success():
+    from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
+
+    runner = ChaosOrchestrator()
+    attack = runner.run_attack(MAIN_ATTACK)
+    request = resubmit(attack)
+    assert runner.run_retest(request)["retest_status"] == "passed"
+    snapshot = runner._snapshots[("default", attack["scenario_id"], "v1")]
+    snapshot["attack"]["vulnerabilities"][0]["status"] = "candidate"
+    with pytest.raises(OrchestratorError) as exc:
+        runner.run_retest(request)
+    assert exc.value.code == "EVIDENCE_CONFLICT"
+
+
+@pytest.mark.parametrize("price", range(999999989997, 999999990001))
+def test_verify_upper_boundary(canvas_cases, price):
+    original = canvas_cases["promo-mixed-check"][0]
+    body = dict(
+        original,
+        execution_mode="local_mcp",
+        business_params=dict(original["business_params"], average_order_value_cents=price),
+    )
+    raw = replay_body(body)
+    assert raw["retest_status"] == "passed"
+    for asynchronous in (False, True):
+        scope = f"verify-{price}-{asynchronous}"
+        code, attack = submit("attack", body, scope, asynchronous)
+        assert code == 200 and attack["can_retest"]
+        code, result = submit("retest", resubmit(attack), scope, asynchronous)
+        assert code == 200 and result["retest_status"] == "passed"
+        for row in result["rounds"][0]["results"]:
+            cases = row["verification_input"]["normal_user_scenarios"]
+            totals = {
+                sum(i["unit_price"] * i["quantity"] for i in case["before"]["items"])
+                for case in cases
+            }
+            assert len(totals) == 5 and max(totals) <= 10**12
+
+
+def test_verify_failure_has_plan_and_field(canvas_cases):
+    body = dict(canvas_cases["promo-mixed-check"][0], execution_mode="local_mcp")
+    for module in ("agentarts.workflow.coverage", "breakpoint_api.evidence"):
+        for asynchronous in (False, True):
+            scope = f"invalid-verify-{module}-{asynchronous}"
+            action, payload = "attack", body
+            if module == "breakpoint_api.evidence":
+                _, attack = submit(action, payload, scope, asynchronous)
+                action, payload = "retest", resubmit(attack)
+            with patch(
+                module + ".verify_rule_patch", side_effect=ValueError("items[0].unit_price")
+            ):
+                code, result = submit(action, payload, scope, asynchronous)
+            assert code == 200 and result["status"] == "failed"
+            assert result["error"]["code"] == "INVALID_INPUT"
+            assert result["error"]["plan_id"] == "user_R3"
+            assert "items[0].unit_price" in result["error"]["message"]
