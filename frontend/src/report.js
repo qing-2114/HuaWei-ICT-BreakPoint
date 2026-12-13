@@ -6,7 +6,9 @@ const list = (items, render = line) => items?.length ? items.map(v => `- ${rende
 
 function finding(v) {
   const severity = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
-  return `${line(v.rule_id)} · ${severity} · ${v.status === 'verified' ? '已验证' : '候选风险'}：${line(v.title)}
+  const planNote = v.plan_id ? ` [${line(v.plan_id)}]` : ''
+  const evWarn = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input) ? '（缺少复算输入）' : ''
+  return `${line(v.rule_id)}${planNote} · ${severity} · ${v.status === 'verified' ? '已验证' : '候选风险'}${evWarn}：${line(v.title)}
   - 前置条件：${line(v.precondition)}
   - 步骤：${(v.steps || []).map(line).join(' → ') || 'N/A'}
   - MCP 证据：${line(v.proof?.tool)}，输入 ${line(JSON.stringify(v.proof?.input))}，输出 ${line(JSON.stringify(v.proof?.output))}`
@@ -56,9 +58,9 @@ ${list(a.candidates, finding)}
 
 ## 补丁 Diff
 
-${list(patches, patch => `${line(patch.target_rule_id)}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
+${list(patches, patch => `${line(patch.target_rule_id)}${patch.plan_id ? ` [${line(patch.plan_id)}]` : ''}：${line(patch.before_text)} → ${line(patch.after_text)}`)}
 
-## 复测：${verdict}
+## 复测：${verdict}${r.retest_mode === 'cloud_verified_replay' ? '（查看已完成复测）' : ''}
 
 ${line(r.retest_summary)}
 

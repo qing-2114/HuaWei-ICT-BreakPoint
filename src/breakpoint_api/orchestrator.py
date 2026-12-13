@@ -9,7 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflow
-from breakpoint_mcp.risk import calculate_risk_metrics
+from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
+from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -23,6 +24,7 @@ def _agentarts():
     from agentarts.workflow.api import frontend
     from agentarts.workflow.coverage import audit as run_extended_audit
     from agentarts.workflow.coverage import extended as is_extended_payload
+    from agentarts.workflow.coverage import normal_pairs
     from agentarts.workflow.metrics_validator import reduction
     from agentarts.workflow.offline_runner import main_input, run
 
@@ -31,6 +33,7 @@ def _agentarts():
         "frontend": frontend,
         "run_extended_audit": run_extended_audit,
         "is_extended_payload": is_extended_payload,
+        "normal_pairs": normal_pairs,
         "reduction": reduction,
         "main_input": main_input,
         "run": run,
@@ -41,6 +44,23 @@ DISCLAIMER = "基于输入参数的模拟估算，不构成真实损失预测。
 DESTRUCTIVE_PATCH = re.compile(
     r"取消全部优惠|所有用户均不能使用任何优惠|任何订单不予退货|禁止全部退货|全面禁止退货|取消所有权益"
 )
+INEFFECTIVE_PATCH = re.compile(
+    r"仅记录日志|只记录日志|仅记录|仅告警|仅提示|不扣回|不重算|不拦截|不校验|不限制|暂不处理|忽略风险|直接放行"
+)
+STRATEGY_MECHANISM = {
+    "partial_refund": re.compile(r"重算|扣回|分摊|回冲|核减"),
+    "returns": re.compile(r"重算|扣回|分摊|回冲|核减"),
+    "order": re.compile(r"顺序|先满减|先会员|优先级|口径|舍入"),
+    "exclusive": re.compile(r"互斥|仅.*生效|不叠加|不可叠加|不得叠加|择一|首个生效"),
+    "gift": re.compile(r"赠品.*(退回|扣|核减|收回|结算)|(退回|扣|核减|收回).*赠品"),
+    "user": re.compile(r"限购|限次|限用|限额|原子|计数|校验|拦截|名额"),
+    "claim": re.compile(r"限领|限次|原子|计数|不再发券|校验|拦截"),
+    "budget": re.compile(r"预算|预占|原子|上限|停止优惠|释放|拦截"),
+    "stock": re.compile(r"库存|预占|原子|限量|名额|释放|拦截"),
+    "eligibility": re.compile(r"资格|新客|适用范围|核验|复核|拦截|校验"),
+    "boundary": re.compile(r"最低实付|底线|负毛利|舍入|强制|零元|拦截|限制"),
+}
+CUMULATIVE_MECHANISM = re.compile(r"累计|合并|全历史|历史实退|已扣回")
 UNKNOWN_LABELS = {
     "stacking_policy": "优惠互斥条件待确认",
     "stacking_order": "优惠叠加顺序待确认",
@@ -69,6 +89,163 @@ def _serialize_bps(value):
     if isinstance(value, str):
         return value
     return value if abs(value) <= MAX_SAFE_INTEGER else str(value)
+
+
+def _valid_curve(curve):
+    if not isinstance(curve, list) or len(curve) != 24:
+        return None
+    if all(type(x) is int and x >= 0 for x in curve):
+        return list(curve)
+    return None
+
+
+def _annotate_evidence(vuln: dict) -> dict:
+    proof = vuln.get("proof")
+    gaps = []
+    if not vuln.get("plan_id"):
+        gaps.append("缺少计划标识")
+    if not vuln.get("rule_id"):
+        gaps.append("缺少规则编号")
+    steps = vuln.get("steps")
+    if (
+        not isinstance(steps, list)
+        or not steps
+        or not all(isinstance(s, str) and s.strip() for s in steps)
+    ):
+        gaps.append("缺少复现步骤")
+    if not isinstance(proof, dict) or not proof.get("tool"):
+        gaps.append("缺少工具声明")
+    if (
+        not isinstance(proof, dict)
+        or not isinstance(proof.get("input"), dict)
+        or not proof.get("input")
+    ):
+        gaps.append("缺少复算输入")
+    if (
+        not isinstance(proof, dict)
+        or not isinstance(proof.get("output"), dict)
+        or not proof.get("output")
+    ):
+        gaps.append("缺少证据输出")
+    vuln["evidence_complete"] = not gaps
+    vuln["evidence_gaps"] = gaps
+    return vuln
+
+
+def _patch_enforces_strategy(strategy: str, after_text: str) -> tuple[bool, bool]:
+    if not isinstance(after_text, str) or not after_text.strip():
+        return False, False
+    if INEFFECTIVE_PATCH.search(after_text):
+        return False, False
+    matcher = STRATEGY_MECHANISM.get(strategy)
+    if matcher is None:
+        return True, False
+    enforced = bool(matcher.search(after_text))
+    cumulative = bool(
+        strategy == "returns" and enforced and CUMULATIVE_MECHANISM.search(after_text)
+    )
+    return enforced, cumulative
+
+
+def _patches_identical(submitted: list[dict], baseline: list[dict]) -> bool:
+    if len(submitted) != len(baseline):
+        return False
+    norm_sub = sorted(
+        (
+            p.get("plan_id") or "",
+            p.get("target_rule_id") or "",
+            (p.get("after_text") or "").strip(),
+        )
+        for p in submitted
+    )
+    norm_base_with_plan = sorted(
+        (
+            p.get("plan_id") or "",
+            p.get("target_rule_id") or "",
+            (p.get("after_text") or "").strip(),
+        )
+        for p in baseline
+    )
+    if norm_sub == norm_base_with_plan:
+        return True
+    if all(not p.get("plan_id") for p in submitted):
+        return sorted(
+            (p.get("target_rule_id") or "", (p.get("after_text") or "").strip()) for p in submitted
+        ) == sorted(
+            (p.get("target_rule_id") or "", (p.get("after_text") or "").strip()) for p in baseline
+        )
+    return False
+
+
+def _normal_pairs_for(before: dict, after: dict) -> list[dict]:
+    if "state" in before:
+        return _agentarts()["normal_pairs"](before, after)
+    baseline = json.loads(
+        (Path(_REPO_ROOT) / "examples" / "normal_user_baseline.json").read_text(encoding="utf-8")
+    )["scenarios"]
+    flag = bool(after.get("refund_policy", {}).get("recalculate_or_claw_back_benefit"))
+    pairs = []
+    for row in baseline:
+        b = deepcopy(row["before"])
+        a = deepcopy(row["after"] if flag else row["before"])
+        pairs.append({"before": b, "after": a})
+    return pairs
+
+
+def _bind_patches_to_plans(submitted: list[dict], baseline: list[dict]) -> dict[str, dict]:
+    by_plan = {
+        p["plan_id"]: p
+        for p in baseline
+        if isinstance(p, dict) and isinstance(p.get("plan_id"), str)
+    }
+    by_rule: dict[str, list[dict]] = {}
+    for p in baseline:
+        if isinstance(p, dict) and isinstance(p.get("target_rule_id"), str):
+            by_rule.setdefault(p["target_rule_id"], []).append(p)
+    bound: dict[str, dict] = {}
+    unscoped_by_rule: dict[str, list[dict]] = {}
+    for patch in submitted:
+        pid = patch.get("plan_id")
+        rule_id = patch["target_rule_id"]
+        if pid is not None:
+            if pid not in by_plan:
+                raise OrchestratorError("INVALID_PATCH", f"补丁引用了未知漏洞计划 {pid}", 422)
+            expected_rule = by_plan[pid].get("target_rule_id")
+            if expected_rule and rule_id != expected_rule:
+                raise OrchestratorError(
+                    "PATCH_CONFLICT",
+                    f"计划 {pid} 的目标规则应为 {expected_rule}，收到 {rule_id}",
+                    422,
+                )
+            if pid in bound and bound[pid]["after_text"].strip() != patch["after_text"].strip():
+                raise OrchestratorError("PATCH_CONFLICT", f"同一漏洞计划 {pid} 存在冲突补丁", 422)
+            merged = dict(by_plan[pid])
+            merged.update(patch)
+            bound[pid] = merged
+        else:
+            unscoped_by_rule.setdefault(rule_id, []).append(patch)
+    for rule_id, items in unscoped_by_rule.items():
+        targets = by_rule.get(rule_id) or []
+        unique_texts = {item["after_text"].strip() for item in items}
+        if len(unique_texts) > 1:
+            raise OrchestratorError(
+                "PATCH_CONFLICT",
+                f"同一规则 {rule_id} 存在多条内容冲突的补丁，请通过 plan_id 明确绑定目标计划",
+                422,
+            )
+        if not targets:
+            continue
+        chosen = items[0]
+        for base in targets:
+            pid = base["plan_id"]
+            if pid in bound and bound[pid]["after_text"].strip() != chosen["after_text"].strip():
+                raise OrchestratorError("PATCH_CONFLICT", f"计划 {pid} 存在冲突补丁", 422)
+            if pid not in bound:
+                merged = dict(base)
+                merged.update(chosen)
+                merged["plan_id"] = pid
+                bound[pid] = merged
+    return bound
 
 
 def _compute_brs_components(max_loss_cents, budget_cap_cents, verified_count, total_plans):
@@ -157,16 +334,18 @@ def _normalize_extended_attack(report, workflow_input):
             "output": row.get("evidence"),
         }
         vulnerabilities.append(
-            {
-                "plan_id": row["plan_id"],
-                "rule_id": row["rule_id"],
-                "title": f"{plan.get('strategy', 'promo')} 策略复现套利差额",
-                "severity": "high",
-                "status": "verified",
-                "steps": plan.get("steps", []),
-                "precondition": "；".join(plan.get("preconditions", [])),
-                "proof": proof,
-            }
+            _annotate_evidence(
+                {
+                    "plan_id": row["plan_id"],
+                    "rule_id": row["rule_id"],
+                    "title": f"{plan.get('strategy', 'promo')} 策略复现套利差额",
+                    "severity": "high",
+                    "status": "verified",
+                    "steps": plan.get("steps", []),
+                    "precondition": "；".join(plan.get("preconditions", [])),
+                    "proof": proof,
+                }
+            )
         )
     candidates = [
         {
@@ -287,8 +466,14 @@ def _normalize_standard_attack(report, workflow_input):
     error = data.get("error")
     error_code = error["code"] if isinstance(error, dict) else None
     parsed_rules = data.get("parsed_rules", [])
-    vulnerabilities = data.get("vulnerabilities", [])
+    vulnerabilities = [_annotate_evidence(v) for v in data.get("vulnerabilities", [])]
+    data["vulnerabilities"] = vulnerabilities
     patches = data.get("blue_patches", [])
+    if vulnerabilities and patches:
+        default_plan_id = vulnerabilities[0].get("plan_id")
+        for patch in patches:
+            if isinstance(patch, dict) and not patch.get("plan_id") and default_plan_id:
+                patch["plan_id"] = default_plan_id
     exposure_before = report.get("exposure_before")
     exposure_summary = (
         {
@@ -336,24 +521,42 @@ def _normalize_cloud_response(cloud_data, workflow_input):
     vulnerabilities = []
     for row in raw_vulns:
         ev = row.get("evidence") or {}
+        has_structured = isinstance(ev, dict) and ("request" in ev or "result" in ev)
+        raw_steps = row.get("steps")
+        steps = raw_steps if isinstance(raw_steps, list) else []
+        raw_pre = row.get("preconditions")
+        precondition = (
+            row.get("precondition")
+            or ("；".join(raw_pre) if isinstance(raw_pre, list) else "")
+            or "；".join(cloud_data.get("preconditions") or [])
+        )
         vulnerabilities.append(
-            {
-                "plan_id": row.get("plan_id", "cloud_plan"),
-                "rule_id": row.get("rule_id", "R1"),
-                "title": row.get("title", "AgentArts 云端已验证漏洞"),
-                "severity": row.get("severity", "high"),
-                "status": "verified",
-                "steps": row.get("steps", ["由华为云 AgentArts 工作流调用确定性引擎复现"]),
-                "precondition": row.get("precondition")
-                or "；".join(cloud_data.get("preconditions") or []),
-                "proof": {
-                    "source": "AGENTARTS_CLOUD",
-                    "tool": "simulate_promo_exploit",
-                    "tool_version": cloud_data.get("engine", "agentarts-cloud"),
-                    "input": ev.get("request"),
-                    "output": ev.get("result") or ev,
-                },
-            }
+            _annotate_evidence(
+                {
+                    "plan_id": row.get("plan_id"),
+                    "rule_id": row.get("rule_id"),
+                    "rule_ids": row.get("rule_ids")
+                    or ([row["rule_id"]] if row.get("rule_id") else []),
+                    "title": row.get("title")
+                    or (
+                        f"{row.get('strategy', 'cloud')} 策略云端已验证漏洞"
+                        if row.get("strategy")
+                        else "AgentArts 云端已验证漏洞"
+                    ),
+                    "severity": row.get("severity", "high"),
+                    "status": "verified",
+                    "steps": steps,
+                    "precondition": precondition,
+                    "proof": {
+                        "source": ev.get("source") or "AGENTARTS_CLOUD",
+                        "tool": ev.get("tool") or "simulate_promo_exploit",
+                        "tool_version": ev.get("tool_version")
+                        or cloud_data.get("engine", "agentarts-cloud"),
+                        "input": ev.get("request") if isinstance(ev, dict) else None,
+                        "output": ev.get("result") if has_structured else (ev or None),
+                    },
+                }
+            )
         )
     raw_cands = cloud_data.get("candidates") or []
     candidates = [
@@ -388,6 +591,14 @@ def _normalize_cloud_response(cloud_data, workflow_input):
         else str(s)
         for s in suggestions
     ]
+    curve_before = _valid_curve(cloud_data.get("hourly_loss_curve_before"))
+    max_loss_before = _nullable(cloud_data.get("max_loss_before_cents"))
+    if (
+        curve_before is not None
+        and isinstance(max_loss_before, int)
+        and curve_before[-1] != max_loss_before
+    ):
+        curve_before = None
     attack_view = {
         "scenario_id": scenario_id,
         "rule_version": rule_version,
@@ -417,8 +628,8 @@ def _normalize_cloud_response(cloud_data, workflow_input):
         "brs_score_before": _nullable(cloud_data.get("brs_score_before")),
         "brs_components_before": brs_components,
         "brs_basis": "agentarts_cloud",
-        "max_loss_before_cents": _nullable(cloud_data.get("max_loss_before_cents")),
-        "hourly_loss_curve_before": None,
+        "max_loss_before_cents": max_loss_before,
+        "hourly_loss_curve_before": curve_before,
         "exposure_summary_before": cloud_data.get("exposure_summary"),
         "tool_calls": tool_calls,
         "knowledge": cloud_data.get("knowledge") or {},
@@ -438,6 +649,12 @@ def _validate_patches(patches):
     for item in patches:
         if not isinstance(item, dict):
             raise OrchestratorError("INVALID_INPUT", "补丁项必须为对象", 422)
+        if (
+            "plan_id" in item
+            and item["plan_id"] is not None
+            and (not isinstance(item["plan_id"], str) or not item["plan_id"].strip())
+        ):
+            raise OrchestratorError("INVALID_INPUT", "补丁 plan_id 必须为非空字符串", 422)
         target = item.get("target_rule_id")
         after_text = item.get("after_text")
         if not isinstance(target, str) or not target.strip():
@@ -453,10 +670,15 @@ def _validate_patches(patches):
 
 
 def _enrich_patches(patches: list[dict], baseline: list[dict]) -> list[dict]:
+    by_plan = {
+        item.get("plan_id"): item
+        for item in baseline
+        if isinstance(item, dict) and item.get("plan_id")
+    }
     by_rule = {item.get("target_rule_id"): item for item in baseline if isinstance(item, dict)}
     enriched = []
     for patch in patches:
-        base = by_rule.get(patch.get("target_rule_id"), {})
+        base = by_plan.get(patch.get("plan_id")) or by_rule.get(patch.get("target_rule_id"), {})
         merged = dict(base)
         merged.update(patch)
         enriched.append(merged)
@@ -551,6 +773,8 @@ class ChaosOrchestrator:
                 "rule_version": rule_version,
                 "request": workflow_input["request"],
             }
+            if workflow_input.get("synthetic_state") is not None:
+                cloud_query["synthetic_state"] = deepcopy(workflow_input["synthetic_state"])
             try:
                 cloud_raw = invoke_workflow(cloud_query, client=cloud_client)
             except AgentArtsClientError as exc:
@@ -595,6 +819,7 @@ class ChaosOrchestrator:
                     "attack": deepcopy(attack_view),
                     "cloud_raw": deepcopy(cloud_snapshot),
                     "retry_count": 0,
+                    "plan_patches": {},
                     "replays": {},
                 }
             return attack_view
@@ -615,6 +840,7 @@ class ChaosOrchestrator:
                 "report": deepcopy(report),
                 "attack": deepcopy(attack_view),
                 "retry_count": 0,
+                "plan_patches": {},
                 "replays": {},
             }
         return attack_view
@@ -627,9 +853,50 @@ class ChaosOrchestrator:
             raise OrchestratorError("RETEST_NOT_READY", "当前场景不存在已证实的可复测漏洞", 422)
         idx = min(round_index, len(rounds) - 1)
         chosen = rounds[idx]
-        verification = chosen["verification"]
-        simulation = chosen["simulation"]
-        exposure = chosen["exposure"]
+        plan = report["attack_plans"][0]
+        baseline_patches = deepcopy(attack.get("blue_patches") or [])
+        for bp in baseline_patches:
+            if not bp.get("plan_id"):
+                bp["plan_id"] = plan["plan_id"]
+        bound = _bind_patches_to_plans(patches, baseline_patches)
+        submitted_patch = bound.get(plan["plan_id"])
+        enforced = (
+            _patch_enforces_strategy("partial_refund", submitted_patch["after_text"])[0]
+            if submitted_patch
+            else False
+        )
+        if enforced:
+            verification = chosen["verification"]
+            simulation = chosen["simulation"]
+            exposure = chosen["exposure"]
+            attack_after = deepcopy(plan["simulate_promo_exploit"])
+            attack_after["refund_policy"]["recalculate_or_claw_back_benefit"] = True
+        else:
+            attack_before = deepcopy(plan["simulate_promo_exploit"])
+            attack_after = deepcopy(attack_before)
+            normal_cases = _normal_pairs_for(attack_before, attack_after)
+            verification = verify_rule_patch(
+                {
+                    "attack_before": attack_before,
+                    "attack_after": attack_after,
+                    "normal_user_scenarios": normal_cases,
+                    "ux_threshold": 0.8,
+                }
+            )
+            simulation = simulate_promo_exploit(attack_after)
+            b = snap["workflow_input"]["request"]["business_params"]
+            exposure = estimate_financial_exposure(
+                {
+                    "loss_per_order_cents": simulation["merchant_loss_cents"],
+                    "expected_orders": b["expected_orders"],
+                    "exploit_difficulty": 3,
+                    "has_budget_cap": True,
+                    "budget_cap_cents": b["budget_cap_cents"],
+                    "time_horizon_hours": 24,
+                    "simulation_runs": 5000,
+                    "random_seed": attack["random_seed"],
+                }
+            )
         max_before = attack["max_loss_before_cents"]
         max_after = exposure["max_loss_cents"]
         curve_after = [point["max_loss_cents"] for point in exposure["hourly_series"]]
@@ -643,8 +910,8 @@ class ChaosOrchestrator:
         )
         low_ux = verification["ux_preservation_score"] < verification["ux_threshold"]
         next_retry = 0 if (passed or low_ux) else min(2, round_index + 1)
-        can_retry = not passed and not low_ux and next_retry < 2 and len(rounds) > round_index + 1
-        version = chosen.get("patch_version") or chosen.get("version") or f"v{idx + 2}"
+        can_retry = not passed and not low_ux and next_retry < 2
+        version = f"v{round_index + 2}"
         error = None
         if not passed:
             code = (
@@ -660,31 +927,43 @@ class ChaosOrchestrator:
                     else (
                         "已达最大复测轮次（2 轮）仍有残留亏损，转人工复核。"
                         if next_retry >= 2
-                        else "首轮补丁仍有残留风险，可进入第 2 轮增强修补。"
+                        else (
+                            (
+                                "提交补丁未包含有效重算/扣回机制，套利路径未闭环，"
+                                "可修改补丁进入第 2 轮复测。"
+                            )
+                            if not enforced
+                            else "首轮补丁仍有残留风险，可进入第 2 轮增强修补。"
+                        )
                     )
                 ),
             }
-        plan = report["attack_plans"][0]
         proof = {
             "source": report["source"],
             "tool": "simulate_promo_exploit",
             "tool_version": "0.1.0",
-            "input": chosen["verification"] and plan["simulate_promo_exploit"],
+            "input": attack_after,
             "output": simulation,
         }
         remaining = []
         if not passed:
             remaining.append(
-                {
-                    "plan_id": plan["plan_id"],
-                    "rule_id": plan["rule_id"],
-                    "title": "重算优惠后仍有单笔商家亏损",
-                    "severity": "high",
-                    "status": "verified",
-                    "steps": plan["steps"],
-                    "precondition": "；".join(plan["preconditions"]),
-                    "proof": proof,
-                }
+                _annotate_evidence(
+                    {
+                        "plan_id": plan["plan_id"],
+                        "rule_id": plan["rule_id"],
+                        "title": (
+                            "补丁未阻断部分退货套利路径"
+                            if not enforced
+                            else "重算优惠后仍有单笔商家亏损"
+                        ),
+                        "severity": "high",
+                        "status": "verified",
+                        "steps": plan["steps"],
+                        "precondition": "；".join(plan["preconditions"]),
+                        "proof": proof,
+                    }
+                )
             )
         reduction = _agentarts()["reduction"]
         bps = reduction(max_before, max_after) if max_before is not None else NA
@@ -695,11 +974,16 @@ class ChaosOrchestrator:
             len(remaining),
             len(report["attack_plans"]),
         )
-        next_patches = (
-            deepcopy(rounds[round_index + 1]["blue"]["blue_patches"])
-            if can_retry
-            else _enrich_patches(patches, attack.get("blue_patches") or [])
-        )
+        if can_retry:
+            if len(rounds) > round_index + 1:
+                next_patches = deepcopy(rounds[round_index + 1]["blue"]["blue_patches"])
+            else:
+                next_patches = deepcopy(baseline_patches)
+            for np in next_patches:
+                if not np.get("plan_id"):
+                    np["plan_id"] = plan["plan_id"]
+        else:
+            next_patches = _enrich_patches(patches, baseline_patches)
         retest_status = "passed" if passed else "failed"
         summary = (
             f"复测通过：商家单笔亏损降至 {simulation['merchant_loss_cents']} 分，"
@@ -714,6 +998,7 @@ class ChaosOrchestrator:
             "rule_version": version,
             "source": attack["source"],
             "execution_mode": attack["execution_mode"],
+            "retest_mode": "local_verified",
             "status": "completed" if passed else "needs_review",
             "retest_status": retest_status,
             "error": error,
@@ -760,64 +1045,112 @@ class ChaosOrchestrator:
         rounds = report.get("rounds") or []
         if not rounds:
             raise OrchestratorError("RETEST_NOT_READY", "当前场景不存在已证实的可复测漏洞", 422)
-        idx = min(round_index, len(rounds) - 1)
-        chosen = rounds[idx]
-        remaining_ids = chosen["remaining"]
-        weakest = min(
-            chosen["results"], key=lambda item: item["verification"]["ux_preservation_score"]
+        baseline_patches = deepcopy(rounds[0]["patches"])
+        bound_now = _bind_patches_to_plans(patches, baseline_patches)
+        active_map = dict(snap.get("plan_patches") or {})
+        active_map.update(bound_now)
+        snap["plan_patches"] = active_map
+        plan_by_id = {p["plan_id"]: p for p in report.get("attack_plans", [])}
+        evaluated = []
+        remaining_ids = []
+        for vuln in report.get("vulnerabilities", []):
+            pid = vuln["plan_id"]
+            plan = plan_by_id[pid]
+            strategy = plan["strategy"]
+            patch = active_map.get(pid)
+            enforced, cumulative = (
+                _patch_enforces_strategy(strategy, patch["after_text"]) if patch else (False, False)
+            )
+            before = deepcopy(plan["simulate_promo_exploit"])
+            after = deepcopy(before)
+            after["state"]["enforced"] = enforced
+            if strategy == "returns" and enforced and cumulative:
+                after["cumulative"] = True
+            pairs = _normal_pairs_for(before, after)
+            verification = verify_rule_patch(
+                {
+                    "attack_before": before,
+                    "attack_after": after,
+                    "normal_user_scenarios": pairs,
+                    "ux_threshold": 0.8,
+                }
+            )
+            sim = simulate_promo_exploit(after)
+            evaluated.append(
+                {
+                    "plan_id": pid,
+                    "before": before,
+                    "after": after,
+                    "verification": verification,
+                    "result": sim,
+                    "enforced": enforced,
+                }
+            )
+            if (
+                not verification["patch_effective"]
+                or sim["exploit_gain_cents"] > 0
+                or sim.get("rule_violation")
+            ):
+                remaining_ids.append(pid)
+        weakest = min(evaluated, key=lambda item: item["verification"]["ux_preservation_score"])
+        worst = max(
+            evaluated,
+            key=lambda item: (
+                item["result"]["exploit_gain_cents"],
+                item["result"]["merchant_loss_cents"],
+            ),
         )
-        worst = max(chosen["results"], key=lambda item: item["result"]["exploit_gain_cents"])
         ux = weakest["verification"]["ux_preservation_score"]
         threshold = weakest["verification"]["ux_threshold"]
         passed = not remaining_ids and ux >= threshold and not report.get("gaps")
         low_ux = ux < threshold
         next_retry = 0 if (passed or low_ux) else min(2, round_index + 1)
-        can_retry = not passed and not low_ux and next_retry < 2 and len(rounds) > round_index + 1
+        can_retry = not passed and not low_ux and next_retry < 2
         max_before = attack["max_loss_before_cents"] or 0
-        if idx == len(rounds) - 1 and report.get("exposure_after"):
-            exposure_after = report["exposure_after"]
-        else:
-            from breakpoint_mcp.risk import estimate_financial_exposure
-
-            b = snap["workflow_input"]["request"]["business_params"]
-            exposure_after = estimate_financial_exposure(
-                {
-                    "loss_per_order_cents": worst["result"]["exploit_gain_cents"],
-                    "expected_orders": b["expected_orders"],
-                    "exploit_difficulty": 3,
-                    "has_budget_cap": True,
-                    "budget_cap_cents": b["budget_cap_cents"],
-                    "time_horizon_hours": 24,
-                    "simulation_runs": 5000,
-                    "random_seed": attack["random_seed"],
-                }
-            )
+        b = snap["workflow_input"]["request"]["business_params"]
+        exposure_after = estimate_financial_exposure(
+            {
+                "loss_per_order_cents": worst["result"]["exploit_gain_cents"],
+                "expected_orders": b["expected_orders"],
+                "exploit_difficulty": 3,
+                "has_budget_cap": True,
+                "budget_cap_cents": b["budget_cap_cents"],
+                "time_horizon_hours": 24,
+                "simulation_runs": 5000,
+                "random_seed": attack["random_seed"],
+            }
+        )
         max_after = exposure_after["max_loss_cents"]
         curve_after = [point["max_loss_cents"] for point in exposure_after["hourly_series"]]
         reduction = _agentarts()["reduction"]
         bps = reduction(max_before, max_after) if max_before else NA
         rate = None if not max_before else round((max_before - max_after) / max_before, 6)
-        plan_by_id = {p["plan_id"]: p for p in report.get("attack_plans", [])}
         remaining = [
-            {
-                "plan_id": item["plan_id"],
-                "rule_id": plan_by_id.get(item["plan_id"], {}).get("rule_id", "R1"),
-                "title": "本轮补丁后仍有残余套利路径",
-                "severity": "high",
-                "status": "verified",
-                "steps": plan_by_id.get(item["plan_id"], {}).get("steps", []),
-                "precondition": "；".join(
-                    plan_by_id.get(item["plan_id"], {}).get("preconditions", [])
-                ),
-                "proof": {
-                    "source": attack["source"],
-                    "tool": "simulate_promo_exploit",
-                    "tool_version": "0.1.0",
-                    "input": item["after"],
-                    "output": item["result"],
-                },
-            }
-            for item in chosen["results"]
+            _annotate_evidence(
+                {
+                    "plan_id": item["plan_id"],
+                    "rule_id": plan_by_id.get(item["plan_id"], {}).get("rule_id", "R1"),
+                    "title": (
+                        "补丁未包含有效防控机制，原套利路径仍可复现"
+                        if not item["enforced"]
+                        else "本轮补丁后仍有残余套利路径"
+                    ),
+                    "severity": "high",
+                    "status": "verified",
+                    "steps": plan_by_id.get(item["plan_id"], {}).get("steps", []),
+                    "precondition": "；".join(
+                        plan_by_id.get(item["plan_id"], {}).get("preconditions", [])
+                    ),
+                    "proof": {
+                        "source": attack["source"],
+                        "tool": "simulate_promo_exploit",
+                        "tool_version": "0.1.0",
+                        "input": item["after"],
+                        "output": item["result"],
+                    },
+                }
+            )
+            for item in evaluated
             if item["plan_id"] in remaining_ids
         ]
         error = None
@@ -835,37 +1168,51 @@ class ChaosOrchestrator:
                     else (
                         "已达最大复测轮次（2 轮）仍有残余风险，转人工复核。"
                         if next_retry >= 2
-                        else "首轮单次重算仍有残余套利，已生成第 2 轮累计扣回增强补丁，请继续复测。"
+                        else (
+                            "存在未生效或残余套利路径，已更新推荐增强补丁，可进入第 2 轮复测。"
+                            if any(not item["enforced"] for item in evaluated)
+                            else (
+                                "首轮单次重算仍有残余套利，已生成第 2 轮累计扣回增强补丁，"
+                                "请继续复测。"
+                            )
+                        )
                     )
                 ),
             }
         brs_after, brs_parts_after = _compute_brs_components(
             max_after,
-            snap["workflow_input"]["request"]["business_params"]["budget_cap_cents"],
+            b["budget_cap_cents"],
             len(remaining),
             len(report["attack_plans"]),
         )
-        next_patches = (
-            deepcopy(rounds[round_index + 1]["patches"])
-            if can_retry
-            else _enrich_patches(patches, attack.get("blue_patches") or [])
-        )
+        if can_retry:
+            if len(rounds) > round_index + 1:
+                round2_by_plan = {p["plan_id"]: p for p in rounds[round_index + 1]["patches"]}
+            else:
+                round2_by_plan = {}
+            base_by_plan = {p["plan_id"]: p for p in baseline_patches}
+            next_patches = [
+                deepcopy(round2_by_plan.get(pid) or base_by_plan[pid])
+                for pid in remaining_ids
+                if pid in base_by_plan or pid in round2_by_plan
+            ]
+        else:
+            next_patches = _enrich_patches(patches, baseline_patches)
         retest_status = "passed" if passed else "failed"
         verification = dict(
             weakest["verification"],
             patch_effective=not remaining_ids,
             remaining_attack_paths=remaining_ids,
             retest_passed=passed,
-            post_patch_loss_cents=max(
-                item["result"]["merchant_loss_cents"] for item in chosen["results"]
-            ),
+            post_patch_loss_cents=max(item["result"]["merchant_loss_cents"] for item in evaluated),
         )
         return {
             "scenario_id": attack["scenario_id"],
             "original_rule_version": attack["rule_version"],
-            "rule_version": chosen["version"],
+            "rule_version": f"v{round_index + 2}",
             "source": attack["source"],
             "execution_mode": attack["execution_mode"],
+            "retest_mode": "local_verified",
             "status": "completed" if passed else "needs_review",
             "retest_status": retest_status,
             "error": error,
@@ -903,7 +1250,7 @@ class ChaosOrchestrator:
                 "output": worst["result"],
             },
             "retest_summary": (
-                f"第 {idx + 1} 轮复测通过，套利差额降至 0 分，正常用户保留 "
+                f"第 {round_index + 1} 轮复测通过，套利差额降至 0 分，正常用户保留 "
                 f"{verification['normal_user_scenarios_preserved']}/"
                 f"{verification['normal_user_scenarios_total']}。"
                 if passed
@@ -918,27 +1265,276 @@ class ChaosOrchestrator:
             "stage_statuses": _stage_statuses_retest(retest_status),
         }
 
-    def _retest_cloud(self, snap: dict, patches: list[dict]) -> dict:
+    def _retest_cloud_modified(self, snap: dict, round_index: int, patches: list[dict]) -> dict:
+        attack = snap["attack"]
+        cloud = snap["cloud_raw"]
+        vulns = attack.get("vulnerabilities") or []
+        baseline_patches = deepcopy(cloud.get("blue_patches") or attack.get("blue_patches") or [])
+        if len(vulns) == 1 and baseline_patches:
+            for bp in baseline_patches:
+                if not bp.get("plan_id") and vulns[0].get("plan_id"):
+                    bp["plan_id"] = vulns[0]["plan_id"]
+        bound = _bind_patches_to_plans(patches, baseline_patches)
+        if not vulns or any(not (v.get("proof") or {}).get("input") for v in vulns):
+            return {
+                "scenario_id": attack["scenario_id"],
+                "original_rule_version": attack["rule_version"],
+                "rule_version": f"v{round_index + 2}",
+                "source": "AGENTARTS_CLOUD",
+                "execution_mode": "agentarts_cloud",
+                "retest_mode": "cloud_modified_unverifiable",
+                "status": "needs_review",
+                "retest_status": "failed",
+                "error": {
+                    "code": "PATCH_MODIFIED_REQUIRES_RERUN",
+                    "message": (
+                        "云端补丁已被修改，但云端返回缺少复算输入（proof.input），"
+                        "禁止沿用旧复测结论，请重新运行工作流。"
+                    ),
+                },
+                "random_seed": attack["random_seed"],
+                "business_params": attack["business_params"],
+                "simulation_params": attack["simulation_params"],
+                "disclaimer": attack["disclaimer"],
+                "trace_ref": attack["trace_ref"],
+                "retry_count": min(2, round_index + 1),
+                "max_rounds": 2,
+                "can_retry": False,
+                "patch_effective": False,
+                "post_patch_loss_cents": None,
+                "normal_user_scenarios_total": None,
+                "normal_user_scenarios_preserved": None,
+                "ux_preservation_score": None,
+                "ux_threshold": 0.8,
+                "brs_score_before": attack["brs_score_before"],
+                "brs_score_after": None,
+                "brs_components_after": None,
+                "max_loss_before_cents": attack["max_loss_before_cents"],
+                "max_loss_after_cents": None,
+                "hourly_loss_curve_before": attack["hourly_loss_curve_before"],
+                "hourly_loss_curve_after": None,
+                "exposure_reduction_rate": None,
+                "exposure_reduction_bps": None,
+                "remaining_vulnerabilities": deepcopy(vulns),
+                "blue_patches": _enrich_patches(patches, baseline_patches),
+                "verification": None,
+                "proof": None,
+                "retest_summary": "云端补丁已修改但缺少复算输入，禁止直接沿用原云端通过结论。",
+                "tool_calls": attack["tool_calls"],
+                "stage_statuses": _stage_statuses_retest("failed"),
+            }
+        evaluated = []
+        remaining_ids = []
+        for vuln in vulns:
+            pid = vuln["plan_id"]
+            before = deepcopy(vuln["proof"]["input"])
+            strategy = before.get("exploit_action", "partial_refund")
+            patch = bound.get(pid)
+            enforced, cumulative = (
+                _patch_enforces_strategy(strategy, patch["after_text"]) if patch else (False, False)
+            )
+            after = deepcopy(before)
+            if "state" in after:
+                after["state"]["enforced"] = enforced
+                if strategy == "returns" and enforced and cumulative:
+                    after["cumulative"] = True
+            elif "refund_policy" in after:
+                after["refund_policy"]["recalculate_or_claw_back_benefit"] = enforced
+            pairs = _normal_pairs_for(before, after)
+            verification = verify_rule_patch(
+                {
+                    "attack_before": before,
+                    "attack_after": after,
+                    "normal_user_scenarios": pairs,
+                    "ux_threshold": 0.8,
+                }
+            )
+            sim = simulate_promo_exploit(after)
+            evaluated.append(
+                {
+                    "vuln": vuln,
+                    "after": after,
+                    "verification": verification,
+                    "result": sim,
+                    "enforced": enforced,
+                }
+            )
+            loss_residual = (
+                sim["exploit_gain_cents"] > 0 or bool(sim.get("rule_violation"))
+                if "state" in after
+                else (sim["merchant_loss_cents"] > 0 or sim["exploit_gain_cents"] > 0)
+            )
+            if not verification["patch_effective"] or loss_residual:
+                remaining_ids.append(pid)
+        weakest = min(evaluated, key=lambda x: x["verification"]["ux_preservation_score"])
+        worst = max(
+            evaluated,
+            key=lambda x: (x["result"]["exploit_gain_cents"], x["result"]["merchant_loss_cents"]),
+        )
+        ux = weakest["verification"]["ux_preservation_score"]
+        threshold = weakest["verification"]["ux_threshold"]
+        passed = not remaining_ids and ux >= threshold
+        b = snap["workflow_input"]["request"]["business_params"]
+        loss_unit = (
+            worst["result"]["exploit_gain_cents"]
+            if "state" in worst["after"]
+            else worst["result"]["merchant_loss_cents"]
+        )
+        exposure_after = estimate_financial_exposure(
+            {
+                "loss_per_order_cents": loss_unit,
+                "expected_orders": b["expected_orders"],
+                "exploit_difficulty": 3,
+                "has_budget_cap": True,
+                "budget_cap_cents": b["budget_cap_cents"],
+                "time_horizon_hours": 24,
+                "simulation_runs": 5000,
+                "random_seed": attack["random_seed"],
+            }
+        )
+        max_before = attack["max_loss_before_cents"]
+        max_after = exposure_after["max_loss_cents"]
+        curve_after = [point["max_loss_cents"] for point in exposure_after["hourly_series"]]
+        reduction = _agentarts()["reduction"]
+        bps = reduction(max_before, max_after) if max_before is not None else NA
+        rate = None if not max_before else round((max_before - max_after) / max_before, 6)
+        remaining = [
+            _annotate_evidence(
+                {
+                    "plan_id": item["vuln"]["plan_id"],
+                    "rule_id": item["vuln"]["rule_id"],
+                    "title": "修改后的补丁未能关闭套利路径",
+                    "severity": "high",
+                    "status": "verified",
+                    "steps": item["vuln"].get("steps") or [],
+                    "precondition": item["vuln"].get("precondition") or "",
+                    "proof": {
+                        "source": "LOCAL_REAL_MCP",
+                        "tool": "simulate_promo_exploit",
+                        "tool_version": "0.1.0",
+                        "input": item["after"],
+                        "output": item["result"],
+                    },
+                }
+            )
+            for item in evaluated
+            if item["vuln"]["plan_id"] in remaining_ids
+        ]
+        brs_after, brs_parts_after = _compute_brs_components(
+            max_after,
+            b["budget_cap_cents"],
+            len(remaining),
+            max(len(vulns), 1),
+        )
+        next_retry = 0 if passed else min(2, round_index + 1)
+        can_retry = not passed and next_retry < 2
+        error = (
+            None
+            if passed
+            else {
+                "code": "MAX_RETRY_EXCEEDED" if next_retry >= 2 else "RESIDUAL_RISK",
+                "message": ("修改后的补丁在本地确定性重算中未通过复测，已阻止沿用旧云端结论。"),
+            }
+        )
+        verification = dict(
+            weakest["verification"],
+            patch_effective=not remaining_ids,
+            remaining_attack_paths=remaining_ids,
+            retest_passed=passed,
+            post_patch_loss_cents=max(x["result"]["merchant_loss_cents"] for x in evaluated),
+        )
+        retest_status = "passed" if passed else "failed"
+        return {
+            "scenario_id": attack["scenario_id"],
+            "original_rule_version": attack["rule_version"],
+            "rule_version": f"v{round_index + 2}",
+            "source": "LOCAL_REAL_MCP",
+            "execution_mode": "agentarts_cloud",
+            "retest_mode": "local_reverified_after_edit",
+            "status": "completed" if passed else "needs_review",
+            "retest_status": retest_status,
+            "error": error,
+            "random_seed": attack["random_seed"],
+            "business_params": attack["business_params"],
+            "simulation_params": exposure_after["simulation_parameters"],
+            "disclaimer": attack["disclaimer"],
+            "trace_ref": attack["trace_ref"],
+            "retry_count": next_retry,
+            "max_rounds": 2,
+            "can_retry": can_retry,
+            "patch_effective": verification["patch_effective"],
+            "post_patch_loss_cents": verification["post_patch_loss_cents"],
+            "normal_user_scenarios_total": verification["normal_user_scenarios_total"],
+            "normal_user_scenarios_preserved": verification["normal_user_scenarios_preserved"],
+            "ux_preservation_score": ux,
+            "ux_threshold": threshold,
+            "brs_score_before": attack["brs_score_before"],
+            "brs_score_after": brs_after,
+            "brs_components_after": brs_parts_after,
+            "max_loss_before_cents": max_before,
+            "max_loss_after_cents": max_after,
+            "hourly_loss_curve_before": attack["hourly_loss_curve_before"],
+            "hourly_loss_curve_after": curve_after,
+            "exposure_reduction_rate": rate,
+            "exposure_reduction_bps": _serialize_bps(bps),
+            "remaining_vulnerabilities": remaining,
+            "blue_patches": _enrich_patches(patches, baseline_patches),
+            "verification": verification,
+            "proof": {
+                "source": "LOCAL_REAL_MCP",
+                "tool": "simulate_promo_exploit",
+                "tool_version": "0.1.0",
+                "input": worst["after"],
+                "output": worst["result"],
+            },
+            "retest_summary": (
+                "已基于云端复算输入对修改后的补丁完成确定性重算并复测通过。"
+                if passed
+                else error["message"]
+            ),
+            "tool_calls": [
+                {"tool": "verify_rule_patch", "status": "ok"},
+                {"tool": "simulate_promo_exploit", "status": "ok"},
+                {"tool": "estimate_financial_exposure", "status": "ok"},
+            ],
+            "stage_statuses": _stage_statuses_retest(retest_status),
+        }
+
+    def _retest_cloud(self, snap: dict, round_index: int, patches: list[dict]) -> dict:
         cloud = snap["cloud_raw"]
         attack = snap["attack"]
         verification = cloud.get("verification")
         if not isinstance(verification, dict):
             raise OrchestratorError("RETEST_NOT_READY", "云端结果未包含可复测验证数据", 422)
+        baseline_patches = cloud.get("blue_patches") or []
+        if baseline_patches and not _patches_identical(patches, baseline_patches):
+            return self._retest_cloud_modified(snap, round_index, patches)
         retest_status = cloud.get("retest_status", "needs_review")
         max_before = attack["max_loss_before_cents"]
         max_after = _nullable(cloud.get("max_loss_after_cents"))
+        curve_before = attack["hourly_loss_curve_before"]
+        curve_after = _valid_curve(cloud.get("hourly_loss_curve_after"))
+        if curve_after is not None and isinstance(max_after, int) and curve_after[-1] != max_after:
+            curve_after = None
         reduction = _agentarts()["reduction"]
         bps = (
             reduction(max_before, max_after)
             if max_before is not None and max_after is not None
             else NA
         )
+        rounds = cloud.get("rounds") or []
+        last_after_input = None
+        if rounds and isinstance(rounds[-1], dict):
+            res_list = rounds[-1].get("results") or []
+            if res_list and isinstance(res_list[0], dict):
+                last_after_input = res_list[0].get("after")
         return {
             "scenario_id": attack["scenario_id"],
             "original_rule_version": attack["rule_version"],
             "rule_version": cloud.get("patch_version") or "v2",
             "source": "AGENTARTS_CLOUD",
             "execution_mode": "agentarts_cloud",
+            "retest_mode": "cloud_verified_replay",
             "status": cloud.get("status", "needs_review"),
             "retest_status": retest_status,
             "error": cloud.get("error"),
@@ -961,21 +1557,22 @@ class ChaosOrchestrator:
             "brs_components_after": None,
             "max_loss_before_cents": max_before,
             "max_loss_after_cents": max_after,
-            "hourly_loss_curve_before": None,
-            "hourly_loss_curve_after": None,
+            "hourly_loss_curve_before": curve_before,
+            "hourly_loss_curve_after": curve_after,
             "exposure_reduction_rate": _nullable(cloud.get("exposure_reduction_rate")),
             "exposure_reduction_bps": _serialize_bps(bps),
             "remaining_vulnerabilities": [],
-            "blue_patches": cloud.get("blue_patches") or patches,
+            "blue_patches": baseline_patches or patches,
             "verification": verification,
             "proof": {
                 "source": "AGENTARTS_CLOUD",
                 "tool": "verify_rule_patch",
                 "tool_version": cloud.get("engine", "agentarts-cloud"),
-                "input": None,
+                "input": last_after_input,
                 "output": cloud.get("simulation_after"),
             },
-            "retest_summary": cloud.get("summary") or "来自 AgentArts 云端实测复测结论。",
+            "retest_summary": cloud.get("summary")
+            or "查看已完成复测：来自 AgentArts 云端实测复测结论。",
             "tool_calls": attack["tool_calls"],
             "stage_statuses": _stage_statuses_retest(retest_status),
         }
@@ -1030,7 +1627,7 @@ class ChaosOrchestrator:
             snap_copy = deepcopy(snap)
 
         if snap_copy["kind"] == "cloud":
-            result = self._retest_cloud(snap_copy, patches)
+            result = self._retest_cloud(snap_copy, round_index, patches)
         elif snap_copy["kind"] == "extended":
             result = self._retest_extended(snap_copy, round_index, patches)
         else:
@@ -1038,6 +1635,7 @@ class ChaosOrchestrator:
 
         with self._lock:
             live = self._snapshots[key]
+            live["plan_patches"] = deepcopy(snap_copy.get("plan_patches") or {})
             live["retry_count"] = max(live["retry_count"], round_index + 1)
             if result["status"] == "completed" or not result["can_retry"]:
                 live["retry_count"] = max(

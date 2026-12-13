@@ -115,7 +115,11 @@ function finding(v) {
   const level = { high: '高危', medium: '中危', low: '低危' }[v.severity] || '风险'
   const proof = v.proof?.tool ? `<details><summary>MCP 计算轨迹 · ${escape(v.proof.tool)}</summary><pre>${escape(JSON.stringify(v.proof, null, 2))}</pre></details>` : ''
   const gap = v.missing_evidence_code ? badge(v.missing_evidence_code, 'medium') : ''
-  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap}
+  const planBadge = v.plan_id ? badge(v.plan_id) : ''
+  const incomplete = v.status === 'verified' && (v.evidence_complete === false || !v.proof?.input)
+    ? badge(v.evidence_gaps?.[0] || '缺少复算输入', 'high')
+    : ''
+  return `<article>${badge(level, v.severity)} ${badge(v.rule_id)} ${planBadge} ${v.status === 'verified' ? badge('已验证', 'good') : badge('候选风险 · 未验证', 'medium')} ${gap} ${incomplete}
     <h4>${escape(v.title)}</h4><p>前置条件：${escape(v.precondition)}</p>
     <ol>${v.steps?.map(s => `<li>${escape(s)}</li>`).join('') || ''}</ol>${proof}</article>`
 }
@@ -123,9 +127,14 @@ function finding(v) {
 function feed(a, r, verdict) {
   if (!a) return ''
   const activePatches = r?.blue_patches?.length ? r.blue_patches : a.blue_patches
-  const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
+  const patches = activePatches?.map(p => `<article>${badge(p.target_rule_id)}${p.plan_id ? ` ${badge(p.plan_id)}` : ''}${p.operation ? ` ${badge(p.operation)}` : ''}<del>− ${escape(p.before_text)}</del><ins>＋ ${escape(p.after_text)}</ins>${p.mechanism ? `<p>机制：${escape(p.mechanism)}</p>` : ''}</article>`).join('')
   const roundLabel = r?.retry_count != null ? ` · 轮次 ${r.retry_count}/${r.max_rounds ?? 2}` : ''
-  const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}${escape(roundLabel)}</h3>
+  const modeTag = r?.retest_mode === 'cloud_verified_replay'
+    ? ` ${badge('查看已完成复测', 'good')}`
+    : r?.retest_mode === 'local_reverified_after_edit'
+      ? ` ${badge('修改后本地重算复测', 'medium')}`
+      : ''
+  const summary = r ? `<h3>回归复测 ${badge(verdict, verdict === '复测通过' ? 'good' : 'medium')}${modeTag}${escape(roundLabel)}</h3>
     <p>${escape(r.retest_summary ?? r.message)}</p><p>剩余风险：${escape(r.remaining_vulnerabilities?.length)}</p>${r.remaining_vulnerabilities?.map(finding).join('') ?? ''}` : ''
   const errorBox = (r?.error || a.error) ? `<article class="high"><strong>${escape((r?.error || a.error).code)}</strong><p>${escape((r?.error || a.error).message || '流程终止或转人工复核')}</p></article>` : ''
   const candidates = a.candidates?.length ? `<h3>候选风险（未证实）</h3>${a.candidates.map(finding).join('')}` : ''
@@ -139,7 +148,7 @@ function feed(a, r, verdict) {
 function curve(before = [], after = []) {
   const length = Math.max(before.length, after.length)
   const peak = [...before, ...after].reduce((max, x) => Math.max(max, x), 0)
-  if (!length) return '<div class="plot">暂无曲线数据</div>'
+  if (!length) return '<div class="plot">暂无逐小时敞口曲线数据（不填充 Mock 数据）</div>'
   const lines = [before, after].map((series, i) => {
     const points = series.map((y, x) => `${4 + 292 * x / Math.max(length - 1, 1)},${88 - 81 * y / (peak || 1)}`)
     return points.length ? `<polyline stroke="${i ? '#02846b' : '#3459e6'}" points="${points.join(' ')} ${points.at(-1)}"/>` : ''
@@ -220,11 +229,11 @@ export function renderRuntimeBadge(mode, runtimeInfo) {
 }
 
 function renderBenchmark(data) {
-  if (!data) return '<p>点击「运行全套基准」验证全部 13 组预置案例的 §7.2 核心指标与可复现性。</p>'
+  if (!data) return '<p>点击「运行全套基准」验证全部 15 组预置案例的 §7.2 核心指标与复算一致性。</p>'
   const m = data.metrics
   const rows = data.cases.map(c => `<p>${badge(c.category)} ${escape(c.id)} · ${escape(c.retest_status === 'not_run' ? c.attack_status : c.retest_status)}${c.error_code ? ` (${escape(c.error_code)})` : ''}</p>`).join('')
-  return `<div class="pair"><span>证据完整率<b>${percent(m.evidence_completeness_rate)}</b><small>${m.evidence_complete_count}/${m.verified_total}</small></span><span>回归通过率<b>${percent(m.regression_pass_rate)}</b><small>${m.regression_passed_count}/${m.patchable_total}</small></span></div>
-    <p>漏洞复现率 ${percent(m.reproduction_rate)}（${m.verified_total}/${m.total_findings}） · 最低 UX ${percent(m.min_ux_preservation_score)} · 可复现性 ${m.reproducibility_verified ? badge('一致', 'good') : badge('异常', 'high')}</p>
+  return `<div class="pair"><span>证据完整率<b>${percent(m.evidence_completeness_rate)}</b><small>${m.evidence_complete_count}/${m.verified_total}</small></span><span>复算一致率<b>${percent(m.evidence_recalc_match_rate)}</b><small>${m.evidence_recalc_match_count}/${m.verified_total}</small></span></div>
+    <p>回归通过率 ${percent(m.regression_pass_rate)}（${m.regression_passed_count}/${m.patchable_total}） · 漏洞复现率 ${percent(m.reproduction_rate)}（${m.verified_total}/${m.total_findings}） · 最低 UX ${percent(m.min_ux_preservation_score)} · 可复现性 ${m.reproducibility_verified ? badge('一致', 'good') : badge('异常', 'high')}</p>
     <details><summary>展开 ${data.preset_count} 组基准明细</summary>${rows}</details>`
 }
 

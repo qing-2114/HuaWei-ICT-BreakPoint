@@ -12,6 +12,10 @@ FIELDS = {
     "exclusive": {"order"},
     "boundary": set(),
 }
+OPTIONAL_FIELDS = {
+    "returns": {"quantities", "ratios_bps"},
+    "boundary": {"min_paid_cents", "allow_negative_profit", "max_rounding_delta_cents"},
+}
 MISSING_EVIDENCE = {
     "user": "USER_HISTORY",
     "claim": "USER_HISTORY",
@@ -36,14 +40,21 @@ def missing_state(action, state):
 
 def validate_state(action, state, *, partial=False):
     fields = FIELDS[action] | {"enforced"}
-    optional = fields | BATCH_FIELDS if action == "returns" else fields
+    optional = fields | OPTIONAL_FIELDS.get(action, set())
     _object(state, set(), optional, action)
     if not partial and missing_state(action, state):
         raise ValueError(f"{action} requires complete state")
     if action == "returns" and state.keys() >= BATCH_FIELDS:
         raise ValueError("provide either quantities or ratios_bps")
     for key, value in state.items():
-        if key in ("enforced", "eligible", "in_scope", "issued", "returned"):
+        if key in (
+            "enforced",
+            "eligible",
+            "in_scope",
+            "issued",
+            "returned",
+            "allow_negative_profit",
+        ):
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be a boolean")
         elif key in BATCH_FIELDS:
@@ -205,6 +216,43 @@ def check_entitlement(action, state, items, gross, paid, trace):
     )
 
 
+def evaluate_boundary(state, gross, paid, cost, delta, trace):
+    floor = paid
+    reason = None
+    if "min_paid_cents" in state:
+        min_paid = min(gross, state["min_paid_cents"])
+        if paid < min_paid:
+            floor = max(floor, min_paid)
+            reason = "MIN_PAID_VIOLATED"
+    if state.get("allow_negative_profit") is False and paid < cost:
+        floor = max(floor, min(gross, cost))
+        reason = reason or "NEGATIVE_PROFIT_VIOLATED"
+    rounding_excess = 0
+    if "max_rounding_delta_cents" in state and abs(delta) > state["max_rounding_delta_cents"]:
+        rounding_excess = abs(delta) - state["max_rounding_delta_cents"]
+        reason = reason or "ROUNDING_DELTA_EXCEEDED"
+    unconstrained = not (
+        {"min_paid_cents", "allow_negative_profit", "max_rounding_delta_cents"} & state.keys()
+    )
+    reference = floor
+    if state["enforced"]:
+        charged = floor
+        gain = 0
+        violated = False
+        reason = None
+    else:
+        charged = paid
+        gain = max(floor - paid, rounding_excess)
+        violated = gain > 0
+    if unconstrained and (paid == 0 or paid < cost):
+        reason = "UNSPECIFIED_BOUNDARY"
+    trace.append(
+        f"boundary floor={floor}, charged={charged}, rounding_delta={delta}, "
+        f"violated={violated}, reason={reason}"
+    )
+    return charged, reference, gain, violated, reason
+
+
 def simulate_scenario(data):
     _object(
         data,
@@ -241,6 +289,8 @@ def simulate_scenario(data):
     reference = paid
     refund = gain = 0
     ledger = []
+    rule_violation = False
+    violation_reason = None
     if action in ("order", "exclusive"):
         by_id = {r["rule_id"]: r for r in rules}
         order = state["order"]
@@ -250,16 +300,28 @@ def simulate_scenario(data):
         if not state["enforced"]:
             paid, delta = price(gross, [by_id[k] for k in order], trace)
         gain = max(0, reference - paid)
+        rule_violation = gain > 0
+        violation_reason = f"{action.upper()}_VIOLATED" if rule_violation else None
     elif action == "returns":
         refund, gain, returned_cost, ledger = settle_returns(data, gross, paid, trace)
         cost -= returned_cost
+        rule_violation = gain > 0
+        violation_reason = "RETURN_OVERREFUND" if rule_violation else None
     elif action == "gift":
         refund, gain, gift_cost_delta = settle_gift(state, items, rules, gross, paid, trace)
         cost += gift_cost_delta
-    elif action != "boundary":
+        rule_violation = gain > 0
+        violation_reason = "UNRETURNED_GIFT" if rule_violation else None
+    elif action == "boundary":
+        paid, reference, gain, rule_violation, violation_reason = evaluate_boundary(
+            state, gross, paid, cost, delta, trace
+        )
+    else:
         paid, reference, movement = check_entitlement(action, state, items, gross, paid, trace)
         gain = reference - paid
         ledger.append(movement)
+        rule_violation = gain > 0
+        violation_reason = f"{action.upper()}_LIMIT_VIOLATED" if rule_violation else None
     net, profit = paid - refund, paid - refund - cost
     trace.append(f"paid={paid}, refund={refund}, difference={gain}, rounding_delta={delta}")
     return {
@@ -272,7 +334,9 @@ def simulate_scenario(data):
         "exploit_gain_cents": gain,
         "reference_paid_cents": reference,
         "rounding_delta_cents": delta,
+        "rule_violation": rule_violation,
+        "violation_reason": violation_reason,
         "ledger": ledger,
         "calculation_trace": trace,
-        "assumptions": ["合成状态，未授权优惠差额与商家会计亏损分列，门槛按原价判断"],
+        "assumptions": ["合成状态，未授权优惠差额、规则违规与商家会计亏损分列，门槛按原价判断"],
     }

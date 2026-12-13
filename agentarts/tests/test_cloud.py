@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from agentarts.cloud.code_nodes import bench, req
 from agentarts.cloud.snapshot import MANIFEST, checked_sources, project
+from breakpoint_mcp.promo import simulate_promo_exploit
 
 CHAIN = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
@@ -20,9 +21,14 @@ def mock_vote(key, task):
             "ready": [p["plan_id"] for p in data["plans"] if p["missing_evidence_code"] == "READY"]
         }
     if key == "node_judge":
-        return {"verified": [data["evidence"]["plan"]["plan_id"]] if data["evidence"] else []}
+        evidences = data.get("evidences") or []
+        return {"verified": [item["plan"]["plan_id"] for item in evidences]}
     if key == "node_blue":
-        return {"target": data["confirmed"][0]["rule_id"]}
+        return {
+            "targets": [
+                {"plan_id": v["plan_id"], "rule_id": v["rule_id"]} for v in data["confirmed"]
+            ]
+        }
     if key == "node_retest":
         return {"decision": "passed" if data["verification"]["retest_passed"] else "needs_review"}
     raise AssertionError(key)
@@ -125,6 +131,17 @@ class SnapshotTests(unittest.TestCase):
         ]:
             self.assertEqual(main[field + "_before_cents"], before)
             self.assertEqual(main[field + "_after_cents"], 0)
+        self.assertEqual(len(main["hourly_loss_curve_before"]), 24)
+        self.assertEqual(len(main["hourly_loss_curve_after"]), 24)
+        self.assertEqual(main["hourly_loss_curve_before"][-1], 8764800)
+        self.assertEqual(main["hourly_loss_curve_after"][-1], 0)
+        v = main["vulnerabilities"][0]
+        self.assertTrue(v["preconditions"])
+        self.assertTrue(v["steps"])
+        self.assertEqual(
+            simulate_promo_exploit(v["evidence"]["request"]),
+            v["evidence"]["result"],
+        )
         self.assertEqual(main["ux_preservation_score"], 0.8)
         self.assertEqual(main["brs_score_before"], 71)
         self.assertEqual(main["retest_status"], "passed")
@@ -153,6 +170,61 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(rejected["role_checks"])
         self.assertFalse(rejected["blue_patches"])
 
+    def test_p0_01_multi_vulnerability_joint_closure_and_missing_state_control(self):
+        mixed_req = deepcopy(req)
+        mixed_req["raw_rule_text"] = "满300减50；会员88折；每位用户限购5件；活动库存限量。"
+        both = self.replay(
+            json.dumps(
+                {
+                    "scenario_id": "promo-mixed-check",
+                    "rule_version": "v1",
+                    "request": mixed_req,
+                    "synthetic_state": {
+                        "user": {"used": 1, "limit": 5, "window_days": 7, "enforced": False},
+                        "stock": {
+                            "capacity": 3,
+                            "used": 2,
+                            "reserved": 1,
+                            "release": 0,
+                            "enforced": False,
+                        },
+                    },
+                }
+            )
+        )
+        self.assertEqual(both["status"], "completed")
+        self.assertEqual(both["retest_status"], "passed")
+        self.assertEqual([v["plan_id"] for v in both["vulnerabilities"]], ["user_R3", "stock_R4"])
+        self.assertEqual(both["candidates"], [])
+        self.assertEqual(len(both["blue_patches"]), 2)
+        self.assertEqual(len(both["rounds"][0]["results"]), 2)
+        for v in both["vulnerabilities"]:
+            self.assertEqual(
+                simulate_promo_exploit(v["evidence"]["request"]),
+                v["evidence"]["result"],
+            )
+        self.assertEqual(len(both["hourly_loss_curve_before"]), 24)
+        self.assertEqual(len(both["hourly_loss_curve_after"]), 24)
+
+        missing_stock = self.replay(
+            json.dumps(
+                {
+                    "scenario_id": "promo-mixed-no-stock",
+                    "rule_version": "v1",
+                    "request": mixed_req,
+                    "synthetic_state": {
+                        "user": {"used": 1, "limit": 5, "window_days": 7, "enforced": False},
+                    },
+                }
+            )
+        )
+        self.assertEqual(missing_stock["status"], "needs_review")
+        self.assertEqual(missing_stock["error"]["code"], "UNVERIFIED_RISK")
+        self.assertEqual(missing_stock["retest_status"], "not_run")
+        self.assertEqual([v["plan_id"] for v in missing_stock["vulnerabilities"]], ["user_R3"])
+        self.assertEqual([c["plan_id"] for c in missing_stock["candidates"]], ["stock_R4"])
+        self.assertEqual(missing_stock["candidates"][0]["missing_evidence_code"], "STOCK_STATE")
+
     def test_extended_attack_categories_in_cloud_workflow(self):
         cases = [
             (
@@ -173,6 +245,13 @@ class SnapshotTests(unittest.TestCase):
                 "promo-cloud-returns",
                 "满300减50；会员88折；直播券40元；支持多次退货。",
                 {"returns": {"sku": "filler", "quantities": [2, 2], "enforced": False}},
+                25000,
+                2,
+            ),
+            (
+                "promo-cloud-ratios",
+                "满300减50；会员88折；直播券40元；支持多次退货。",
+                {"returns": {"sku": "filler", "ratios_bps": [5000, 5000], "enforced": False}},
                 25000,
                 2,
             ),
@@ -228,6 +307,13 @@ class SnapshotTests(unittest.TestCase):
                 30000,
                 1,
             ),
+            (
+                "promo-cloud-boundary-floor",
+                "满300减50；优惠券40元；禁止零元最低实付边界。",
+                {"boundary": {"min_paid_cents": 100, "enforced": False}},
+                30000,
+                1,
+            ),
         ]
         for sid, raw_text, state, aov, expected_rounds in cases:
             with self.subTest(case=sid):
@@ -249,3 +335,11 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(len(report["rounds"]), expected_rounds)
                 self.assertEqual(report["exploit_gain_after_cents"], 0)
                 self.assertGreaterEqual(report["ux_preservation_score"], 0.8)
+                self.assertEqual(len(report["hourly_loss_curve_before"]), 24)
+                self.assertEqual(len(report["hourly_loss_curve_after"]), 24)
+                for v in report["vulnerabilities"]:
+                    self.assertTrue(v["evidence"]["request"])
+                    self.assertEqual(
+                        simulate_promo_exploit(v["evidence"]["request"]),
+                        v["evidence"]["result"],
+                    )

@@ -26,7 +26,7 @@ calculate_risk_metrics = risk.calculate_risk_metrics
 
 TRIGGER = (
     r"先满减|先会员|顺序对照|库存|资格|仅限新客|赠品|分次退货|"
-    r"多次退货|累计退货|互斥|不可叠加|不得叠加|多券|零实付"
+    r"多次退货|累计退货|互斥|不可叠加|不得叠加|多券|零实付|最低实付|禁止零元"
 )
 
 
@@ -93,7 +93,12 @@ ACTIONS = {
         "对照同一购物篮逐步计价",
         "锁定约定优惠顺序及逐步半入舍入",
     ),
-    "boundary": ("边界|临界|零实付|舍入", "在门槛上下逐分取样", "核对实付、利润和累计舍入偏差", ""),
+    "boundary": (
+        "边界|临界|零实付|舍入|最低实付|禁止零元|负收益",
+        "在门槛上下与实付底线逐分取样",
+        "核对实付、利润、业务底线与累计舍入偏差",
+        "核销结算时强制执行最低实付与负毛利底线及统一舍入口径",
+    ),
 }
 
 
@@ -241,11 +246,13 @@ def build_plans(d):
                 for offer in offers:
                     center = offer.get("threshold", offer.get("amount", price))
                     totals.update(range(max(1, center - 1), center + 2))
+                b_state = dict(values)
+                b_state.setdefault("enforced", not values)
                 for total in sorted(totals):
                     add(
                         name,
                         rule,
-                        {"enforced": True},
+                        dict(b_state),
                         [item("main", total)],
                         gap,
                         "_" + str(total),
@@ -358,8 +365,12 @@ def normal_pairs(before, after):
             rules = [rules[i % len(rules)]]
             state.update(order=[rules[0]["rule_id"]])
         if action == "returns" and i < 4:
+            state.pop("ratios_bps", None)
             state.update(quantities=[1])
             rules = [r for r in rules if r["type"] == "threshold_off"]
+        if action == "boundary":
+            items[0]["unit_price"] = max(items[0]["unit_price"], 30000) + i * 100
+            items[0]["cost"] = (items[0]["unit_price"] * 5000) // 10000
         base = dict(before, items=items, state=state, promotion_rules=rules)
         changed = dict(base, state=dict(state, enforced=True))
         if after.get("cumulative"):

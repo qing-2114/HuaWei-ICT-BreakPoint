@@ -235,9 +235,13 @@ def verify_rule_patch(payload: dict) -> dict:
                 raise ValueError("inconsistent action")
         original = data["attack_before"]
         patched = data["attack_after"]
-        if dict(original, state=dict(original["state"], enforced=True)) != {
-            k: v for k, v in patched.items() if k != "cumulative"
-        }:
+        patched_state = patched.get("state")
+        if (
+            not isinstance(patched_state, dict)
+            or type(patched_state.get("enforced")) is not bool
+            or dict(original, state=dict(original["state"], enforced=patched_state["enforced"]))
+            != {k: v for k, v in patched.items() if k != "cumulative"}
+        ):
             raise ValueError("patch changed original scenario")
     scenarios = data["normal_user_scenarios"]
     if not isinstance(scenarios, list) or not 1 <= len(scenarios) <= MAX_SCENARIOS:
@@ -261,7 +265,15 @@ def verify_rule_patch(payload: dict) -> dict:
         else [data["attack_after"].get("refund_sku", data["attack_after"]["exploit_action"])]
     )
     patch_effective = before["merchant_loss_cents"] > 0 and after["merchant_loss_cents"] == 0
-    if extended:
+    if extended and data["attack_after"]["exploit_action"] == "boundary":
+        remaining = (
+            []
+            if after["exploit_gain_cents"] == 0 and not after.get("rule_violation")
+            else ["boundary"]
+        )
+        patch_effective = before["exploit_gain_cents"] > 0 and not remaining
+        threshold = max(0.8, threshold)
+    elif extended:
         if after["exploit_gain_cents"] and not remaining:
             remaining = [data["attack_after"]["exploit_action"]]
         patch_effective = before["exploit_gain_cents"] > 0 and not remaining

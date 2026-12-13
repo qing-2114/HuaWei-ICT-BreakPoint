@@ -172,6 +172,83 @@ def test_return_ratios_bps_valid_and_fractional_rejected():
     with pytest.raises(ValueError, match="whole number"):
         simulate_promo_exploit(bad)
 
+    over_100 = dict(base, state={"sku": "filler", "ratios_bps": [6000, 5000], "enforced": False})
+    with pytest.raises(ValueError, match="exceed"):
+        simulate_promo_exploit(over_100)
+
+    from agentarts.workflow.coverage import normal_pairs
+
+    patched = dict(base, state={"sku": "filler", "ratios_bps": [5000, 5000], "enforced": True})
+    pairs = normal_pairs(base, patched)
+    assert len(pairs) == 5
+    for pair in pairs:
+        st = pair["before"]["state"]
+        assert not ("quantities" in st and "ratios_bps" in st)
+        assert simulate_promo_exploit(pair["before"])["valid"] is True
+        assert simulate_promo_exploit(pair["after"])["valid"] is True
+
+
+def test_boundary_constraints_distinguish_allowed_violation_and_unspecified():
+    base = {
+        "currency": "CNY",
+        "items": [{"sku": "main", "unit_price": 4000, "quantity": 1, "cost": 2400}],
+        "promotion_rules": [
+            {"rule_id": "R1", "type": "coupon", "amount": 4000, "stackable": True},
+        ],
+        "exploit_action": "boundary",
+    }
+    unspecified = simulate_promo_exploit(dict(base, state={"enforced": False}))
+    assert unspecified["final_paid_cents"] == 0
+    assert unspecified["exploit_gain_cents"] == 0
+    assert unspecified["rule_violation"] is False
+    assert unspecified["violation_reason"] == "UNSPECIFIED_BOUNDARY"
+
+    floor_bad = simulate_promo_exploit(dict(base, state={"min_paid_cents": 100, "enforced": False}))
+    assert floor_bad["final_paid_cents"] == 0
+    assert floor_bad["exploit_gain_cents"] == 100
+    assert floor_bad["rule_violation"] is True
+    assert floor_bad["violation_reason"] == "MIN_PAID_VIOLATED"
+
+    floor_fixed = simulate_promo_exploit(
+        dict(base, state={"min_paid_cents": 100, "enforced": True})
+    )
+    assert floor_fixed["final_paid_cents"] == 100
+    assert floor_fixed["exploit_gain_cents"] == 0
+    assert floor_fixed["rule_violation"] is False
+    assert floor_fixed["violation_reason"] is None
+
+    profit_bad = simulate_promo_exploit(
+        dict(base, state={"allow_negative_profit": False, "enforced": False})
+    )
+    assert profit_bad["exploit_gain_cents"] == 2400
+    assert profit_bad["rule_violation"] is True
+    assert profit_bad["violation_reason"] == "NEGATIVE_PROFIT_VIOLATED"
+
+    profit_fixed = simulate_promo_exploit(
+        dict(base, state={"allow_negative_profit": False, "enforced": True})
+    )
+    assert profit_fixed["final_paid_cents"] == 2400
+    assert profit_fixed["merchant_loss_cents"] == 0
+    assert profit_fixed["exploit_gain_cents"] == 0
+    assert profit_fixed["rule_violation"] is False
+
+    rounding_bad = simulate_promo_exploit(
+        {
+            "currency": "CNY",
+            "items": [{"sku": "main", "unit_price": 33333, "quantity": 1, "cost": 20000}],
+            "promotion_rules": [
+                {"rule_id": "R1", "type": "member_rate", "rate_bps": 8750},
+                {"rule_id": "R2", "type": "member_rate", "rate_bps": 8750},
+            ],
+            "exploit_action": "boundary",
+            "state": {"max_rounding_delta_cents": 0, "enforced": False},
+        }
+    )
+    assert rounding_bad["rounding_delta_cents"] != 0
+    assert rounding_bad["rule_violation"] is True
+    assert rounding_bad["violation_reason"] == "ROUNDING_DELTA_EXCEEDED"
+    assert rounding_bad["exploit_gain_cents"] == abs(rounding_bad["rounding_delta_cents"])
+
 
 def test_boundary_zero_paid_and_rounding_delta():
     zero_paid = simulate_promo_exploit(
