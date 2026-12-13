@@ -4,7 +4,7 @@ import { apiSections, refundLines, scores } from './report.js'
 
 const el = id => document.getElementById(id)
 const all = query => document.querySelectorAll(query)
-const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const escape = s => String(s ?? 'N/A').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const badge = (label, tone = '') => `<span class="badge ${tone}">${escape(label)}</span>`
 const percent = x => Number.isFinite(x) ? `${+(x * 100).toFixed(2)}%` : 'N/A'
 const money = x => Number.isSafeInteger(x) ? `¥${(x / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : 'N/A'
@@ -21,6 +21,7 @@ export function bind({ load, run, retest, reset, download, selectPreset, refresh
     reset()
     refreshRuntime()
   }
+  el('base').onchange = refreshRuntime
   el('preset').onchange = event => selectPreset(event.target.value)
   el('sandbox').oninput = event => {
     if (event.target.id === 'preset') return
@@ -165,6 +166,10 @@ function metrics(a, r) {
   const reduction = a?.max_loss_before_cents > 0 && r?.max_loss_after_cents != null ? r.exposure_reduction_rate : null
   const bpsText = r?.exposure_reduction_bps != null ? `${r.exposure_reduction_bps} bps` : 'N/A'
   const tools = [...(a?.tool_calls || []), ...(r?.tool_calls || [])]
+  const receipts = a?.independent_mcp
+  const verification = Array.isArray(receipts) && receipts.length
+    ? `<details><summary>桥接服务独立 MCP 复算一致（${receipts.length} 次）</summary><p>核对画布返回的原始计划与各轮补丁。手动修改后的本地复测另计。</p><pre>${escape(JSON.stringify(receipts, null, 2))}</pre></details>`
+    : ''
   const ledger = tools.length
     ? `<details><summary>确定性工具调用记录（${tools.length}）</summary><div class="tag-row">${tools.map(t => badge(`${t.tool}: ${t.status}`, t.status === 'ok' ? 'good' : 'medium')).join('')}</div></details>`
     : ''
@@ -177,7 +182,7 @@ function metrics(a, r) {
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
     ${r ? `<p>正常样本保留 ${escape(r.normal_user_scenarios_preserved)} / ${escape(r.normal_user_scenarios_total)} · MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}</p>` : ''}
-    ${ledger}`
+    ${ledger}${verification}`
 }
 
 function renderApi(input, a, r) {
@@ -220,8 +225,12 @@ export function renderRuntimeBadge(mode, runtimeInfo) {
     return
   }
   if (mode === 'agentarts') {
-    if (runtimeInfo.agentarts?.configured) {
+    if (runtimeInfo.agentarts?.independent_mcp === 'invalid') {
+      node.textContent = 'AgentArts 独立复算配置不完整'
+      node.className = 'badge high'
+    } else if (runtimeInfo.agentarts?.configured) {
       node.textContent = `AgentArts 已配置 (${runtimeInfo.agentarts.endpoint_host})`
+      if (runtimeInfo.agentarts.independent_mcp === 'configured') node.textContent += ' · 独立 MCP 已配置'
       node.className = 'badge good'
     } else {
       node.textContent = 'AgentArts 凭证未配置（仅服务端管理）'
@@ -283,7 +292,8 @@ export function render(state) {
   const canRound2 = !isApi && !isMock && Boolean(r?.can_retry)
   const retestBtn = el('retest')
   retestBtn.hidden = !(canRound1 || canRound2)
-  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测' : '应用补丁并复测'
+  retestBtn.textContent = canRound2 ? '应用第 2 轮建议并复测'
+    : isCloud && a?.mcp_verification ? '查看画布已完成的 ' + a.mcp_verification.rounds + ' 轮复测' : '应用补丁并复测'
   el('empty').hidden = Boolean(a)
   el('prompt').textContent = progress || (error ? '评估未完成' : '等待启动攻防')
   el('hint').textContent = busy

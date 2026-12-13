@@ -27,7 +27,8 @@ let activePresetId = fallbackPresets[0].id
 let runtimeInfo = null
 let benchmarkData = null
 let state
-const callerScope = `ui-${Math.random().toString(36).slice(2, 10)}`
+const callerScope = 'ui-' + crypto.getRandomValues(new Uint32Array(4)).join('-')
+let runtimeRevision = 0
 
 function reset() {
   const mode = document.querySelector('#mode').value
@@ -68,6 +69,7 @@ function progress(message) {
 }
 
 async function refreshRuntime() {
+  const revision = ++runtimeRevision
   const mode = document.querySelector('#mode').value
   if (mode === 'mock') {
     state.runtimeInfo = null
@@ -76,18 +78,23 @@ async function refreshRuntime() {
   }
   const base = document.querySelector('#base').value.trim()
   try {
-    runtimeInfo = await chaosRuntimeStatus(base)
+    const info = await chaosRuntimeStatus(base)
+    if (revision !== runtimeRevision) return
+    runtimeInfo = info
   } catch {
+    if (revision !== runtimeRevision) return
     runtimeInfo = null
   }
   try {
     const loaded = await chaosPresets(base)
+    if (revision !== runtimeRevision) return
     if (loaded.length) {
       presets = loaded
       if (!presets.some(p => p.id === activePresetId)) activePresetId = presets[0].id
       renderPresets(presets, activePresetId)
     }
   } catch {
+    if (revision !== runtimeRevision) return
     renderPresets(presets, activePresetId)
   }
   state.runtimeInfo = runtimeInfo
@@ -105,6 +112,14 @@ async function simulate(action, body) {
     }
   }
   return mock[action]
+}
+
+function jobProgress(job) {
+  const labels = {
+    queued: '等待执行', running: '执行中', completed: '核对结果', reconnecting: '连接中断，正在重新查询原任务'
+  }
+  const next = 'AgentArts · ' + labels[job.job_status]
+  if (state.progress !== next) progress(next)
 }
 
 async function execute(action) {
@@ -125,6 +140,17 @@ async function execute(action) {
         if (effective !== response.result.patch_effective) throw new Error('复测与原始评估的商家损失不一致')
       }
     } else if (action === 'attack') {
+      if (mode === 'agentarts') {
+        runtimeRevision++
+        runtimeInfo = state.runtimeInfo = null
+        progress('正在确认工作流与独立复算配置')
+        const fresh = await chaosRuntimeStatus(base)
+        if (!['disabled', 'configured', 'invalid'].includes(fresh.agentarts?.independent_mcp)) {
+          throw new Error('无法确认独立复算配置，请检查前后端版本')
+        }
+        runtimeInfo = state.runtimeInfo = fresh
+        if (fresh.agentarts.independent_mcp === 'invalid') throw new Error('独立 MCP 复算配置不完整，未提交任务')
+      }
       const payload = {
         ...input,
         execution_mode: mode === 'agentarts' ? 'agentarts_cloud' : 'local_mcp'
@@ -132,7 +158,9 @@ async function execute(action) {
       response = mode === 'agentarts'
         ? await chaosJob('attack', payload, base, {
           scope: callerScope,
-          onProgress: job => progress(`AgentArts 异步任务：${job.job_status}`)
+          verifier: runtimeInfo?.agentarts?.independent_mcp,
+          timeout: 1000 * (30 + Math.min(300, Math.max(90, Number(runtimeInfo?.agentarts?.timeout_seconds) || 90))),
+          onProgress: jobProgress
         })
         : await chaosRequest('attack', payload, base, 60000, callerScope)
     } else {
@@ -140,7 +168,7 @@ async function execute(action) {
       if (!state.attack?.can_retest) throw new Error('输入或证据已变化，请重新评估')
       submission = retestRequest(state.attack, state.retest)
       response = mode === 'agentarts'
-        ? await chaosJob('retest', submission, base, { scope: callerScope })
+        ? await chaosJob('retest', submission, base, { scope: callerScope, onProgress: jobProgress })
         : await chaosRequest('retest', submission, base, 60000, callerScope)
     }
     state = checkedReport({ ...state, submission, [action]: response })

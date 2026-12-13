@@ -3,11 +3,13 @@ import json
 import re
 import sys
 import threading
+import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 
+from breakpoint_api import mcp_verifier
 from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflow
 from breakpoint_api.evidence import (
     EvidenceConflict,
@@ -590,13 +592,54 @@ def _validate_patches(patches):
 
 
 class ChaosOrchestrator:
+    MAX_SNAPSHOTS = 128
+    MAX_JOBS = 256
+    MAX_ACTIVE_JOBS = 4
+    RETENTION_SECONDS = 1800
+
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._snapshots: dict[tuple[str, str, str], dict] = {}
         self._generations = {}
         self._requests = {}
         self._jobs: dict[str, dict] = {}
-        self._executor = ThreadPoolExecutor(max_workers=4)
+        self._executor = ThreadPoolExecutor(max_workers=self.MAX_ACTIVE_JOBS)
+
+    def _trim_jobs(self, reserve=0):
+        now = time.monotonic()
+        completed = sorted(
+            (item["finished_at"], job_id)
+            for job_id, item in self._jobs.items()
+            if "finished_at" in item
+        )
+        for stamp, job_id in completed:
+            if now - stamp < self.RETENTION_SECONDS and len(self._jobs) + reserve <= self.MAX_JOBS:
+                break
+            del self._jobs[job_id]
+
+    def _drop_snapshot(self, key):
+        old = self._snapshots.pop(key, None)
+        if old:
+            snapshot = old["attack"]["attack_snapshot_id"]
+            for token, record in list(self._requests.items()):
+                if record["snapshot"] == snapshot and record["future"].done():
+                    del self._requests[token]
+        self._generations.pop(key, None)
+
+    def _trim_snapshots(self, reserve=0):
+        now = time.monotonic()
+        idle = sorted(
+            (item["updated_at"], key)
+            for key, item in self._snapshots.items()
+            if item["pending"] is None
+        )
+        for stamp, key in idle:
+            if (
+                now - stamp < self.RETENTION_SECONDS
+                and len(self._snapshots) + reserve <= self.MAX_SNAPSHOTS
+            ):
+                break
+            self._drop_snapshot(key)
 
     def _build_workflow_input(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
@@ -676,12 +719,28 @@ class ChaosOrchestrator:
             )
         key = (scope, workflow["scenario_id"], workflow["rule_version"])
         with self._lock:
-            generation = self._generations.get(key, 0) + 1
+            repeated = key in self._generations
+            self._trim_snapshots()
+            self._drop_snapshot(key)
+            generation = (object(), repeated)
             self._generations[key] = generation
-            self._snapshots.pop(key, None)
         return key, generation, workflow, execution_mode
 
     def _execute_attack(self, key, generation, workflow_input, execution_mode, cloud_client=None):
+        try:
+            with self._lock:
+                if self._generations.get(key) is not generation:
+                    raise OrchestratorError("STALE_SNAPSHOT", "任务已被新请求替代", 409)
+            return self._evaluate_attack(
+                key, generation, workflow_input, execution_mode, cloud_client
+            )
+        except Exception:
+            with self._lock:
+                if self._generations.get(key) is generation:
+                    self._drop_snapshot(key)
+            raise
+
+    def _evaluate_attack(self, key, generation, workflow_input, execution_mode, cloud_client):
         scenario_id = workflow_input["scenario_id"]
         rule_version = workflow_input["rule_version"]
 
@@ -693,8 +752,10 @@ class ChaosOrchestrator:
             }
             if workflow_input.get("synthetic_state") is not None:
                 cloud_query["synthetic_state"] = deepcopy(workflow_input["synthetic_state"])
+            trace = uuid.uuid4().hex
             try:
-                cloud_raw = invoke_workflow(cloud_query, client=cloud_client)
+                mcp_verifier.preflight()
+                cloud_raw = invoke_workflow(cloud_query, client=cloud_client, request_id=trace)
             except AgentArtsClientError as exc:
                 failure = {
                     "scenario_id": scenario_id,
@@ -707,7 +768,7 @@ class ChaosOrchestrator:
                     "business_params": workflow_input["request"]["business_params"],
                     "simulation_params": None,
                     "disclaimer": DISCLAIMER,
-                    "trace_ref": f"agentarts:{scenario_id}",
+                    "trace_ref": f"agentarts:{trace}",
                     "parsed_rules": [],
                     "missing_fields": [],
                     "assumptions": [],
@@ -737,12 +798,18 @@ class ChaosOrchestrator:
                 attack_view = dict(
                     cloud_raw, source="AGENTARTS_CLOUD", execution_mode="agentarts_cloud"
                 )
-                return self._save_attack(key, generation, workflow_input, attack_view)
+                attack_view.pop("independent_mcp", None)
+                attack_view.pop("mcp_verification", None)
+                attack_view["trace_ref"] = f"agentarts:{trace}"
+                return self._save_attack(key, generation, workflow_input, attack_view, trace=trace)
             try:
                 attack_view, cloud_snapshot = _normalize_cloud_response(cloud_raw, workflow_input)
             except (KeyError, TypeError, AttributeError, ValueError) as exc:
                 raise OrchestratorError("EVIDENCE_CONFLICT", "画布证据结构无效") from exc
-            return self._save_attack(key, generation, workflow_input, attack_view, cloud_snapshot)
+            attack_view["trace_ref"] = f"agentarts:{trace}"
+            return self._save_attack(
+                key, generation, workflow_input, attack_view, cloud_snapshot, trace=trace
+            )
 
         aa = _agentarts()
         extended = aa["is_extended_payload"](workflow_input)
@@ -755,7 +822,7 @@ class ChaosOrchestrator:
 
         return self._save_attack(key, generation, workflow_input, attack_view)
 
-    def _save_attack(self, key, generation, workflow, attack, cloud=None):
+    def _save_attack(self, key, generation, workflow, attack, cloud=None, *, trace=None):
         plans = {}
         replay = []
         sid = workflow["scenario_id"]
@@ -792,6 +859,14 @@ class ChaosOrchestrator:
                     attack["blue_patches"] = [suggestion(attack, p, 1) for p in plans.values()]
                 if attack["can_retest"]:
                     confirm_ready(attack, plans)
+                    if trace and mcp_verifier.configured():
+                        attack["independent_mcp"] = mcp_verifier.verify(
+                            attack, cloud, replay, trace
+                        )
+                        attack["mcp_verification"] = {
+                            "rounds": len(replay),
+                            "release_version": cloud["release_version"],
+                        }
                     attack.update(
                         raw_rule_text=workflow["request"]["raw_rule_text"],
                         scenario_type=workflow["request"]["scenario_type"],
@@ -857,9 +932,13 @@ class ChaosOrchestrator:
                         if cand["plan_id"] == plan["plan_id"]:
                             cand["title"] = audit["reason"]
         with self._lock:
-            if self._generations[key] != generation:
+            if self._generations.get(key) is not generation:
                 raise OrchestratorError("STALE_SNAPSHOT", "已有更新的攻击请求，丢弃旧结果", 409)
+            self._trim_snapshots(reserve=1)
+            if len(self._snapshots) >= self.MAX_SNAPSHOTS:
+                raise OrchestratorError("BUSY", "复测占用全部快照容量，请稍后再试", 429)
             self._snapshots[key] = {
+                "updated_at": time.monotonic(),
                 "attack": deepcopy(attack),
                 "plans": deepcopy(plans),
                 "replay": deepcopy(replay),
@@ -1134,11 +1213,12 @@ class ChaosOrchestrator:
             patches.sort(key=lambda p: json.dumps(p, sort_keys=True))
         key = (scope, sid, version)
         with self._lock:
+            self._trim_snapshots()
             live = self._snapshots.get(key)
             if live is None:
                 raise OrchestratorError("SCENARIO_NOT_FOUND", "未找到攻击快照，请先启动攻防", 404)
             snapshot = live["attack"]["attack_snapshot_id"]
-            if "attack_snapshot_id" not in payload and self._generations[key] > 1:
+            if "attack_snapshot_id" not in payload and self._generations[key][1]:
                 raise OrchestratorError("STALE_SNAPSHOT", "存在多个攻击版本，请提供快照 ID", 409)
             if payload.get("attack_snapshot_id", snapshot) != snapshot:
                 raise OrchestratorError("STALE_SNAPSHOT", "攻击快照已过期，请重新发起复测", 409)
@@ -1188,7 +1268,12 @@ class ChaosOrchestrator:
             future = Future()
             work = deepcopy(live)
             live["pending"] = cache_key
-            self._requests[cache_key] = {"digest": digest, "number": number, "future": future}
+            self._requests[cache_key] = {
+                "digest": digest,
+                "number": number,
+                "future": future,
+                "snapshot": snapshot,
+            }
             return future, (key, live, work, patches, number, cache_key)
 
     def _complete(self, reservation):
@@ -1201,8 +1286,8 @@ class ChaosOrchestrator:
             with self._lock:
                 if self._snapshots.get(key) is not live:
                     raise OrchestratorError("STALE_SNAPSHOT", "快照已替换，丢弃过期复测结果", 409)
-                live.update(deepcopy(work))
-            future.set_result(deepcopy(result))
+                live.update(deepcopy(work), updated_at=time.monotonic())
+                future.set_result(deepcopy(result))
             return result
         except Exception as exc:
             with self._lock:
@@ -1215,8 +1300,8 @@ class ChaosOrchestrator:
         return self._complete(self._reserve(payload, caller_scope))
 
     def submit_job(self, action: str, payload: dict, *, caller_scope: str = "default") -> dict:
-        ticket = self._accept_attack(payload, caller_scope) if action == "attack" else None
-        reservation = self._reserve(payload, caller_scope) if action == "retest" else None
+        if action not in ("attack", "retest"):
+            raise OrchestratorError("INVALID_INPUT", "未知异步操作")
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         record = {
             "job_id": job_id,
@@ -1228,40 +1313,42 @@ class ChaosOrchestrator:
             "error": None,
         }
         with self._lock:
+            active = sum("finished_at" not in item for item in self._jobs.values())
+            if active >= min(self.MAX_ACTIVE_JOBS, self.MAX_JOBS):
+                raise OrchestratorError("BUSY", "当前任务已满，请稍后重试", 429)
+            ticket = self._accept_attack(payload, caller_scope) if action == "attack" else None
+            reservation = self._reserve(payload, caller_scope) if action == "retest" else None
+            self._trim_jobs(reserve=1)
             self._jobs[job_id] = record
 
         def worker():
             with self._lock:
-                self._jobs[job_id]["job_status"] = "running"
-                self._jobs[job_id]["stage"] = action
+                record.update(job_status="running", stage=action)
             try:
                 output = self._execute_attack(*ticket) if ticket else self._complete(reservation)
-                with self._lock:
-                    self._jobs[job_id]["job_status"] = "completed"
-                    self._jobs[job_id]["stage"] = "done"
-                    self._jobs[job_id]["result"] = output
+                finished = {"job_status": "completed", "stage": "done", "result": output}
             except OrchestratorError as exc:
-                with self._lock:
-                    self._jobs[job_id]["job_status"] = "failed"
-                    self._jobs[job_id]["stage"] = "failed"
-                    self._jobs[job_id]["error"] = {
+                finished = {
+                    "job_status": "failed",
+                    "stage": "failed",
+                    "error": {
                         "code": exc.code,
                         "message": exc.message,
                         "status_code": exc.status_code,
-                    }
-
+                    },
+                }
             except Exception:
-                with self._lock:
-                    record.update(
-                        job_status="failed",
-                        stage="failed",
-                        error={
-                            "code": "INTERNAL_ERROR",
-                            "message": "任务执行异常",
-                            "status_code": 500,
-                        },
-                    )
-                raise
+                finished = {
+                    "job_status": "failed",
+                    "stage": "failed",
+                    "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": "任务执行异常",
+                        "status_code": 500,
+                    },
+                }
+            with self._lock:
+                record.update(finished, finished_at=time.monotonic())
 
         if reservation and reservation[1] is None:
             reservation[0].add_done_callback(lambda _: worker())
@@ -1271,10 +1358,15 @@ class ChaosOrchestrator:
 
     def get_job(self, job_id: str, *, caller_scope: str = "default") -> dict:
         with self._lock:
+            self._trim_jobs()
             record = self._jobs.get(job_id)
             if record is None or record["caller_scope"] != caller_scope:
                 raise OrchestratorError("JOB_NOT_FOUND", f"未找到任务 {job_id}", 404)
-            return {k: deepcopy(v) for k, v in record.items() if k != "caller_scope"}
+            return {
+                k: deepcopy(v)
+                for k, v in record.items()
+                if k not in ("caller_scope", "finished_at")
+            }
 
     def invoke_runtime(self, body: dict, *, caller_scope: str = "runtime") -> dict:
         if not isinstance(body, dict):

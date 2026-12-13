@@ -122,3 +122,50 @@ def test_upstream_errors_and_redirects(tmp_path):
         for expected in (502, 502, 401, 502):
             response = client.get("/health")
             assert response.status_code == expected and not response.content
+
+
+def test_proxy_replaces_browser_credential(tmp_path, monkeypatch):
+    key = "local-operator-" * 3
+    monkeypatch.setenv("BREAKPOINT_CONSOLE_KEY", key)
+
+    def handler(request):
+        assert request.headers.get_list("x-breakpoint-access") == [key]
+        return httpx.Response(200, json={}, headers={"X-BreakPoint-Access": key})
+
+    with make_client(tmp_path, handler) as client:
+        response = client.post(
+            "/api/v1/chaos/jobs/attack", json={}, headers={"X-BreakPoint-Access": "forged"}
+        )
+        assert response.status_code == 200
+        assert "x-breakpoint-access" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/chaos/attack",
+        "/api/v1/chaos/jobs/attack",
+        "/api/v1/chaos/jobs/retest",
+        "/api/v1/chaos/retest",
+        "/invocations",
+        "/runtimes/demo/invocations",
+        "/runtimes/demo/invocations/api/v1/chaos/jobs/attack",
+        "/invocations/api/v1/chaos/jobs/example",
+    ],
+)
+def test_remote_workflow_requires_operator(monkeypatch, path):
+    from breakpoint_api.main import app
+
+    monkeypatch.setenv("AGENTARTS_RUNTIME_URL", "https://example.invalid/flow")
+    with TestClient(app) as client:
+        send = client.get if path.endswith("example") else client.post
+        assert client.get("/ping").status_code == 200
+        for key in ("", "short", "operator-" * 4):
+            monkeypatch.setenv("BREAKPOINT_CONSOLE_KEY", key)
+            assert send(path).status_code == 401
+            name = "X-BreakPoint-Access"
+            assert send(path, headers={name: "forged"}).status_code == 401
+            assert send(path, headers=[(name, key), (name, key)]).status_code == 401
+            assert send(path, headers={name: key}).status_code == (
+                401 if len(key) < 32 else 404 if path.endswith("example") else 422
+            )

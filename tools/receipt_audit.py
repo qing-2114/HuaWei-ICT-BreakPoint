@@ -6,10 +6,10 @@ from datetime import datetime
 from pathlib import Path
 
 from agentarts.tests.test_cloud import SnapshotTests
-from breakpoint_api.release import VERSION
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
+ARCHIVE_VERSION = "1.5.1"
 CASES = json.loads(Path(__file__).with_name("cases_v151.json").read_text(encoding="utf-8"))
 TOOLS = {
     "simulate_promo_exploit": simulate_promo_exploit,
@@ -182,8 +182,8 @@ def ordered_trials(trials, workflow, key):
 
 
 def audit(trials, evidence):
-    require(evidence["release"] == VERSION == evidence["version"]["release"], "release")
-    require(evidence["image"] == f"breakpoint:v{VERSION}", "image")
+    require(evidence["release"] == ARCHIVE_VERSION == evidence["version"]["release"], "release")
+    require(evidence["image"] == f"breakpoint:v{ARCHIVE_VERSION}", "image")
     require(evidence["workflow"]["deployed"] is False, "expected pre-deployment archive")
     for rows in (evidence["reports"], evidence["remote"]["cases"], evidence["local"]):
         require(rows.keys() == CASES.keys(), "case set")
@@ -202,6 +202,7 @@ def audit(trials, evidence):
     counts = Counter()
     for key, case in CASES.items():
         expected = replay(runner, key)
+        expected["release_version"] = ARCHIVE_VERSION
         local = evidence["local"][key]
         compare(local["query"], case["query"], key + ".local_input")
         compare(local["local"], case["summary"], key + ".local_output")
@@ -255,9 +256,15 @@ def verify_files(archive, dist):
 def main():
     parser = argparse.ArgumentParser(description="Offline comparison of v1.5.1 trial receipts")
     parser.add_argument("archive", type=Path)
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "frontend/dist",
+        help="original v1.5.1 frontend build",
+    )
     args = parser.parse_args()
     try:
-        counts = verify_files(args.archive, Path(__file__).resolve().parents[1] / "frontend/dist")
+        counts = verify_files(args.archive, args.dist)
     except ValueError as exc:
         parser.error(f"Archive mismatch at {exc}")
     except (OSError, KeyError, TypeError, AttributeError, IndexError) as exc:

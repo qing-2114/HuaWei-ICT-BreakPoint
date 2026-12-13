@@ -1,10 +1,14 @@
 import json
+import math
 import os
 import re
+import time
 import uuid
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
+
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class AgentArtsClientError(Exception):
@@ -21,18 +25,20 @@ def _timeout_seconds() -> float:
         value = float(raw)
     except ValueError:
         return 90.0
-    return min(max(value, 5.0), 300.0)
+    return min(max(value, 5.0), 300.0) if math.isfinite(value) else 90.0
 
 
 def _auth_headers() -> tuple[str, dict[str, str]]:
     auth_type = os.getenv("AGENTARTS_AUTH_TYPE", "api_key").strip().lower() or "api_key"
+    if auth_type not in ("iam", "api_key"):
+        return "invalid", {}
     if auth_type == "iam":
         token = os.getenv("AGENTARTS_IAM_TOKEN", "").strip()
-        if not token:
+        if not token or not token.isascii() or not token.isprintable():
             return auth_type, {}
         return auth_type, {"X-Auth-Token": token}
     api_key = os.getenv("AGENTARTS_API_KEY", "").strip()
-    if not api_key:
+    if not api_key or not api_key.isascii() or not api_key.isprintable():
         return auth_type, {}
     return auth_type, {"Authorization": f"Bearer {api_key}"}
 
@@ -54,16 +60,45 @@ def _with_version(url: str) -> str:
     return urlunparse(parsed._replace(query=urlencode(query)))
 
 
+def endpoint_host(url: str) -> str | None:
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host or parsed.username is not None or parsed.fragment or parsed.port == 0:
+            return None
+        if any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+            return None
+        if parsed.scheme != "https" and not (
+            parsed.scheme == "http" and host in {"localhost", "127.0.0.1", "::1"}
+        ):
+            return None
+        return parsed.netloc
+    except ValueError:
+        return None
+
+
+def _runtime_host(url: str) -> str | None:
+    host = endpoint_host(url)
+    if not host:
+        return None
+    version = os.getenv("AGENTARTS_WORKFLOW_VERSION", "").strip()
+    versions = [
+        v for k, v in parse_qsl(urlparse(url).query, keep_blank_values=True) if k == "version"
+    ]
+    if len(versions) > 1 or (versions and version and versions[0] != version):
+        return None
+    return host
+
+
 def runtime_status() -> dict:
     url = os.getenv("AGENTARTS_RUNTIME_URL", "").strip()
     auth_type, headers = _auth_headers()
-    parsed = urlparse(url) if url else None
-    valid_url = bool(parsed and parsed.scheme in ("http", "https") and parsed.netloc)
-    configured = valid_url and bool(headers)
+    host = _runtime_host(url)
+    configured = bool(host and headers)
     return {
         "configured": configured,
         "auth_type": auth_type,
-        "endpoint_host": parsed.netloc if valid_url and parsed else None,
+        "endpoint_host": host,
         "workflow_version": os.getenv("AGENTARTS_WORKFLOW_VERSION", "").strip() or None,
         "timeout_seconds": int(_timeout_seconds()),
         "mode": "cloud_ready" if configured else "local_mcp_fallback_available",
@@ -82,19 +117,28 @@ def _parse_json_text(raw: str) -> dict:
     return parsed
 
 
+def _check_envelope(data):
+    status = data.get("status", "succeeded")
+    if isinstance(status, dict):
+        status = status.get("desc")
+    if data.get("error") or str(status).lower() != "succeeded":
+        raise AgentArtsClientError(
+            "INVALID_AGENTARTS_RESPONSE", "AgentArts 工作流未处于 succeeded 终态"
+        )
+
+
 def _extract_payload(data: dict) -> dict:
-    if "status" in data and ("scenario_id" in data or "error" in data or "summary" in data):
+    if "status" in data and "scenario_id" in data:
         return data
+    if "status" in data and "summary" in data and "outputs" not in data and "data" not in data:
+        return data
+    _check_envelope(data)
     for container_key in ("outputs", "data", "result"):
         container = data.get(container_key)
         if isinstance(container, dict):
-            if "status" in container and isinstance(container["status"], dict):
-                desc = str(container["status"].get("desc", "")).lower()
-                if desc and desc != "succeeded":
-                    raise AgentArtsClientError(
-                        "INVALID_AGENTARTS_RESPONSE",
-                        f"AgentArts 工作流未处于 succeeded 终态（{desc}）",
-                    )
+            if container_key == "result" and "scenario_id" in container and "status" in container:
+                return container
+            _check_envelope(container)
             for leaf_key in ("responseContent", "result", "output", "text", "content"):
                 leaf = container.get(leaf_key)
                 if isinstance(leaf, dict):
@@ -118,65 +162,107 @@ def _extract_payload(data: dict) -> dict:
     )
 
 
+def _event_frames(body):
+    event_type = ""
+    lines = []
+    for line in [*body.replace("\r\n", "\n").replace("\r", "\n").split("\n"), ""]:
+        if not line.strip():
+            if lines or event_type:
+                yield event_type, "\n".join(lines).strip()
+            event_type = ""
+            lines = []
+        elif line.startswith("event:"):
+            event_type = line[6:].strip().lower()
+            if event_type == "error":
+                raise AgentArtsClientError("INVALID_AGENTARTS_RESPONSE", "AgentArts 流式执行失败")
+        elif line.startswith("data:"):
+            lines.append(line[5:].removeprefix(" "))
+
+
 def parse_sse_events(body: str) -> dict:
     finished_event = None
-    error_message = None
+    stream_error = "INVALID_AGENTARTS_RESPONSE"
     content_chunks: list[str] = []
-    for raw_line in body.splitlines():
-        line = raw_line.strip()
-        if not line.startswith("data:"):
+    done = False
+    workflow_started = False
+    for event_type, chunk in _event_frames(body.removeprefix("\ufeff")):
+        if done:
+            raise AgentArtsClientError(stream_error, "AgentArts 结束标记后仍有事件")
+        if chunk == "[DONE]":
+            done = True
             continue
-        chunk = line[5:].strip()
-        if not chunk or chunk == "[DONE]":
+        if not chunk:
+            if event_type == "workflow_finished":
+                raise AgentArtsClientError(stream_error, "AgentArts 终态缺少数据")
             continue
         try:
             event = json.loads(chunk)
-        except json.JSONDecodeError as exc:
-            raise AgentArtsClientError(
-                "INVALID_AGENTARTS_RESPONSE",
-                "AgentArts SSE 事件 JSON 解析失败",
-            ) from exc
+        except (ValueError, RecursionError) as exc:
+            raise AgentArtsClientError(stream_error, "AgentArts SSE 事件 JSON 解析失败") from exc
         if not isinstance(event, dict):
-            continue
-        event_name = str(event.get("event", "")).lower()
-        if event_name == "error" or event.get("error"):
-            error_message = "AgentArts 流式执行返回错误事件"
+            raise AgentArtsClientError(stream_error, "AgentArts SSE 事件结构异常")
+        event_name = str(event.get("event", event_type)).lower()
+        if event_name in ("workflow_started", "node_started", "node_finished"):
+            workflow_started = True
+        if event_type == "workflow_finished" and event_name != event_type:
+            raise AgentArtsClientError(stream_error, "AgentArts 终态事件名称冲突")
+        if event_name in ("error", "workflow_failed", "workflow_cancelled") or event.get("error"):
+            raise AgentArtsClientError(stream_error, "AgentArts 流式执行返回错误事件")
         if event_name == "workflow_finished" or (
-            isinstance(event.get("data"), dict) and "status" in event["data"]
+            not event_name and isinstance(event.get("data"), dict) and "status" in event["data"]
         ):
-            finished_event = event
+            if finished_event is not None:
+                raise AgentArtsClientError(stream_error, "AgentArts 返回重复终态")
+            _check_envelope(event)
+            inner = event.get("data", event)
+            if not isinstance(inner, dict):
+                raise AgentArtsClientError(stream_error, "AgentArts 终态缺少结构化数据")
+            _check_envelope(inner)
+            finished_event = {"data": inner}
         elif isinstance(event.get("content"), str) and event["content"]:
             content_chunks.append(event["content"])
-    if error_message and finished_event is None and not content_chunks:
-        raise AgentArtsClientError("INVALID_AGENTARTS_RESPONSE", error_message)
     if finished_event is not None:
-        inner = finished_event.get("data", finished_event)
-        if isinstance(inner, dict) and isinstance(inner.get("status"), dict):
-            desc = str(inner["status"].get("desc", "")).lower()
-            if desc != "succeeded":
-                raise AgentArtsClientError(
-                    "INVALID_AGENTARTS_RESPONSE",
-                    f"AgentArts 工作流终态非 succeeded（{desc or 'unknown'}）",
-                )
         return _extract_payload(finished_event)
-    if content_chunks:
-        return _parse_json_text("".join(content_chunks))
+    if content_chunks and not workflow_started:
+        try:
+            return _parse_json_text("".join(content_chunks))
+        except (ValueError, RecursionError) as exc:
+            raise AgentArtsClientError(stream_error, "AgentArts 结构化内容不完整") from exc
     raise AgentArtsClientError(
-        "INVALID_AGENTARTS_RESPONSE",
+        stream_error,
         "AgentArts SSE 流未收到 workflow_finished 或结构化内容终态",
     )
+
+
+def _read_response(response, deadline):
+    if response.status_code in (401, 403):
+        raise AgentArtsClientError("AGENTARTS_AUTH_ERROR", "AgentArts 运行时鉴权失败")
+    if not response.is_success:
+        raise AgentArtsClientError(
+            "INVALID_AGENTARTS_RESPONSE", f"AgentArts 运行时返回 HTTP {response.status_code}"
+        )
+    buf = bytearray()
+    for chunk in response.iter_bytes():
+        if time.monotonic() > deadline:
+            raise httpx.ReadTimeout("workflow deadline")
+        if len(buf) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise AgentArtsClientError("INVALID_AGENTARTS_RESPONSE", "AgentArts 响应超过大小限制")
+        buf.extend(chunk)
+    if time.monotonic() > deadline:
+        raise httpx.ReadTimeout("workflow deadline")
+    return buf.decode("utf-8-sig")
 
 
 def invoke_workflow(
     query_payload: dict | str,
     *,
     session_id: str | None = None,
+    request_id: str | None = None,
     client: httpx.Client | None = None,
 ) -> dict:
     url = os.getenv("AGENTARTS_RUNTIME_URL", "").strip()
     _, auth_headers = _auth_headers()
-    parsed = urlparse(url) if url else None
-    if not (parsed and parsed.scheme in ("http", "https") and parsed.netloc) or not auth_headers:
+    if not _runtime_host(url) or not auth_headers:
         raise AgentArtsClientError(
             "AGENTARTS_NOT_CONFIGURED",
             "服务端尚未配置 AgentArts InvokeRuntime 地址或凭证，请配置环境变量后重试",
@@ -194,20 +280,30 @@ def invoke_workflow(
         "x-hw-agentarts-session-id": _session_id(session_id),
         **auth_headers,
     }
+    if request_id:
+        headers["X-Request-ID"] = request_id
     body = {"inputs": {"query": query_text}}
     timeout = _timeout_seconds()
     verify_tls = os.getenv("AGENTARTS_VERIFY_TLS", "true").strip().lower() != "false"
     owns_client = client is None
-    http_client = client or httpx.Client(timeout=timeout, verify=verify_tls)
+    http_client = client or httpx.Client(timeout=timeout, verify=verify_tls, trust_env=False)
+    headers["Accept-Encoding"] = "identity"
+    deadline = time.monotonic() + timeout
     try:
-        response = http_client.post(target_url, json=body, headers=headers)
+        with http_client.stream(
+            "POST", target_url, json=body, headers=headers, follow_redirects=False, timeout=timeout
+        ) as response:
+            content_type = response.headers.get("content-type", "").lower()
+            text = _read_response(response, deadline)
+    except UnicodeError as exc:
+        raise AgentArtsClientError("INVALID_AGENTARTS_RESPONSE", "AgentArts 返回编码异常") from exc
     except httpx.TimeoutException as exc:
         raise AgentArtsClientError(
             "AGENTARTS_TIMEOUT",
             "调用 AgentArts 运行时超时，请检查云端工作流耗时或网络状态",
             status_code=504,
         ) from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise AgentArtsClientError(
             "AGENTARTS_UNREACHABLE",
             "无法连接 AgentArts 运行时地址，请检查网络可达性与域名配置",
@@ -217,30 +313,16 @@ def invoke_workflow(
         if owns_client:
             http_client.close()
 
-    if response.status_code in (401, 403):
-        raise AgentArtsClientError(
-            "AGENTARTS_AUTH_ERROR",
-            "AgentArts 运行时鉴权失败，请检查服务端 API Key 或 IAM 令牌",
-            status_code=502,
-        )
-    if response.status_code >= 400:
-        raise AgentArtsClientError(
-            "INVALID_AGENTARTS_RESPONSE",
-            f"AgentArts 运行时返回 HTTP {response.status_code}",
-            status_code=502,
-        )
-
-    content_type = response.headers.get("content-type", "").lower()
     try:
-        if "text/event-stream" in content_type or response.text.lstrip().startswith("data:"):
-            return parse_sse_events(response.text)
-        payload = response.json()
+        if "text/event-stream" in content_type or text.lstrip().startswith(("data:", "event:")):
+            return parse_sse_events(text)
+        payload = json.loads(text)
         if not isinstance(payload, dict):
             raise ValueError("response must be a JSON object")
         return _extract_payload(payload)
     except AgentArtsClientError:
         raise
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
         raise AgentArtsClientError(
             "INVALID_AGENTARTS_RESPONSE",
             "AgentArts 返回体无法解析为合规的业务 JSON",

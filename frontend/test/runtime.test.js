@@ -116,9 +116,9 @@ test('chaos 工作流端点、预置列表、运行状态、异步轮询与大�
     [200, { local_mcp: { ready: true }, agentarts: { configured: false } }],
     [200, chaosAttack],
     [200, chaosRetest],
-    [200, { job_id: 'job-1', job_status: 'queued' }],
-    [200, { job_id: 'job-1', job_status: 'running' }],
-    [200, { job_id: 'job-1', job_status: 'completed', result: chaosAttack }],
+    [200, { job_id: 'job-0123456789ab', action: 'attack', job_status: 'queued' }],
+    [200, { job_id: 'job-0123456789ab', action: 'attack', job_status: 'running' }],
+    [200, { job_id: 'job-0123456789ab', action: 'attack', job_status: 'completed', result: chaosAttack }],
     [200, fakePass],
     [200, overlap]
   ])
@@ -275,7 +275,7 @@ test('矛盾证据拒绝同步和异步响应，页面、打印和两种导出�
     mutate(data.attack, data.retest)
     const action = mutate.length === 1 ? 'attack' : 'retest'
     const body = action === 'attack' ? data.input : retestRequest(data.attack)
-    const { base } = await server(t, [[200, data[action]], [200, { job_id: 'a' }], [200, { job_status: 'completed', result: data[action] }]])
+    const { base } = await server(t, [[200, data[action]], [200, { job_id: 'job-0123456789ab', action, job_status: 'queued' }], [200, { job_id: 'job-0123456789ab', action, job_status: 'completed', result: data[action] }]])
     await assert.rejects(chaosRequest(action, body, base), /不一致/)
     await assert.rejects(chaosJob(action, body, base), /不一致/)
     const safe = checkedReport(data)
@@ -329,7 +329,7 @@ test('画布需五角色一致，完整配套结果也必须匹配实际提交�
     const changed = structuredClone(state)
     edit(changed)
     const body = { ...changed.input, execution_mode: 'agentarts_cloud' }
-    const { base } = await server(t, [[200, changed.attack], [200, { job_id: 'a' }], [200, { job_status: 'completed', result: changed.attack }]])
+    const { base } = await server(t, [[200, changed.attack], [200, { job_id: 'job-0123456789ab', action: 'attack', job_status: 'queued' }], [200, { job_id: 'job-0123456789ab', action: 'attack', job_status: 'completed', result: changed.attack }]])
     await assert.rejects(chaosRequest('attack', body, base), /不一致/)
     await assert.rejects(chaosJob('attack', body, base), /不一致/)
     assert.equal(checkedReport(changed).attack.can_retest, false)
@@ -347,4 +347,92 @@ test('只有相同公式和来源的完整评分可比较', () => {
     assert.equal(scores(a, { ...r, ...change }).after, null)
   }
   assert.equal(scores(attack, r).after, null)
+})
+
+test('独立复算必须关联同一请求并覆盖原计划与轮次，冲突时移除通过标识', () => {
+  const state = validReport()
+  state.mode = 'agentarts'
+  state.attack.execution_mode = state.retest.execution_mode = 'agentarts_cloud'
+  state.attack.role_checks = { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }
+  const trace = 'a'.repeat(32)
+  state.attack.trace_ref = state.retest.trace_ref = 'agentarts:' + trace
+  state.retest.retest_mode = 'cloud_verified_replay'
+  state.attack.mcp_verification = { rounds: 1, release_version: '1.5.1' }
+  state.attack.independent_mcp = [
+    ['p1', 0, 'simulate_promo_exploit'], ['p1', 1, 'verify_rule_patch'], ['p1', 1, 'simulate_promo_exploit'],
+    ['all', 0, 'estimate_financial_exposure'], ['all', 0, 'calculate_risk_metrics'],
+    ['all', 1, 'estimate_financial_exposure'], ['all', 1, 'calculate_risk_metrics']
+  ].map(([plan_id, round, tool], i) => ({ plan_id, round, tool, request_id: trace + '-' + (i + 1),
+    input_sha256: 'b'.repeat(64), output_sha256: 'e'.repeat(64), status: 'ok', source: 'INDEPENDENT_MCP', version: '1.5.1' }))
+  assert.equal(checkedReport(state), state)
+  assert.match(markdown(state), /独立 MCP 复算已匹配/)
+  for (const change of [
+    pair => { pair.retest.trace_ref = 'agentarts:' + 'c'.repeat(32) },
+    pair => { delete pair.retest.retest_mode },
+    pair => { delete pair.attack.role_checks },
+    pair => { pair.retest.execution_mode = 'local_mcp' }
+  ]) {
+    const pair = structuredClone(state)
+    change(pair)
+    assert.equal(checkedReport(pair).attack.can_retest, false)
+    assert.doesNotMatch(markdown(pair), /复算已匹配|复测：通过/)
+  }
+  const edited = structuredClone(state)
+  edited.retest.retest_mode = 'local_reverified_after_edit'
+  assert.match(markdown(edited), /手动修改后由本地重新计算/)
+  for (const edit of [
+    rows => rows.pop(),
+    rows => rows.forEach(row => { row.version = '1.5.0' }),
+    rows => { rows[0].plan_id = 'p2' },
+    rows => { rows[1].round = 2 },
+    rows => { rows[2].request_id = 'other' },
+    rows => { rows[3].version = '0.1.0' },
+    rows => { rows[4].input_sha256 = 'bad' }
+  ]) {
+    const next = structuredClone(state)
+    edit(next.attack.independent_mcp)
+    assert.equal(checkedReport(next).attack.can_retest, false)
+    assert.doesNotMatch(markdown(next), /复算已匹配|复测：通过/)
+  }
+})
+
+test('短暂故障只重查原任务，提交和业务拒绝不重试', async t => {
+  const { input, attack } = validReport()
+  const queued = { job_id: 'job-111122223333', action: 'attack', job_status: 'queued' }
+  const completed = { ...queued, job_status: 'completed', result: attack }
+  const { base, calls } = await server(t, [
+    [200, queued], [503, {}], [504, {}], [200, completed]
+  ])
+  const seen = []
+  const result = await chaosJob('attack', input, base, { interval: 1, onProgress: job => seen.push(job.job_status) })
+  assert.deepEqual(result, attack)
+  assert.deepEqual(seen, ['reconnecting', 'reconnecting', 'completed'])
+  assert.deepEqual(calls.map(row => row[0]), ['POST', 'GET', 'GET', 'GET'])
+  assert.ok(calls.slice(1).every(row => row[1].endsWith('/' + queued.job_id)))
+  for (const [code, expected] of [[401, 2], [403, 2], [404, 2], [422, 2], [429, 2], [502, 4]]) {
+    const endpoint = await server(t, [[200, queued], [code, {}], [code, {}], [code, {}], [200, completed]])
+    await assert.rejects(chaosJob('attack', input, endpoint.base, { interval: 1 }), new RegExp('HTTP ' + code))
+    assert.equal(endpoint.calls.length, expected)
+  }
+  const submit = await server(t, [[503, {}], [200, queued]])
+  await assert.rejects(chaosJob('attack', input, submit.base), /503/)
+  assert.equal(submit.calls.length, 1)
+})
+
+test('任务编号、类型或终态冲突时拒绝结果', async t => {
+  const { input, attack } = validReport()
+  const queued = { job_id: 'job-111122223333', action: 'attack', job_status: 'queued' }
+  const completed = { ...queued, job_status: 'completed', result: attack }
+  for (const wrong of [
+    { job_id: 'job-444455556666' }, { action: 'retest' }, { job_status: 'running' },
+    { job_status: 'unknown' }, { error: { code: 'EVIDENCE_CONFLICT' } }, { result: null }
+  ]) {
+    const { base } = await server(t, [[200, queued], [200, { ...completed, ...wrong }]])
+    await assert.rejects(chaosJob('attack', input, base), /异步任务/)
+  }
+  for (const wrong of [{ job_id: '../attack' }, { action: 'retest' }, { job_status: 'completed' }]) {
+    const { base, calls } = await server(t, [[200, { ...queued, ...wrong }], [200, completed]])
+    await assert.rejects(chaosJob('attack', input, base), /任务编号/)
+    assert.equal(calls.length, 1)
+  }
 })

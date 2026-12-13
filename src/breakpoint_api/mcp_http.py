@@ -107,7 +107,7 @@ def handle_mcp_request(body: dict) -> dict | None:
             return _rpc_error(request_id, -32602, "params must be an object")
         name = params.get("name")
         arguments = params.get("arguments") or {}
-        if name not in TOOLS:
+        if not isinstance(name, str) or name not in TOOLS:
             return _rpc_error(request_id, -32602, f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             return _rpc_error(request_id, -32602, "arguments must be an object")

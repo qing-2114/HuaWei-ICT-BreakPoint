@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -6,11 +7,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from breakpoint_api.agentarts_client import runtime_status
+from breakpoint_api import mcp_verifier
+from breakpoint_api.agentarts_client import AgentArtsClientError, runtime_status
 from breakpoint_api.benchmark import run_benchmark
 from breakpoint_api.mcp_http import handle_mcp_request, verify_mcp_auth
 from breakpoint_api.orchestrator import ChaosOrchestrator, OrchestratorError
@@ -59,6 +61,17 @@ _SUBPATH = re.compile(r"^(?:/runtimes/[^/]+)?/invocations(?P<rest>/.*)$")
 _EXACT_INV = re.compile(r"^(?:/runtimes/[^/]+)?/invocations$")
 
 
+def _console_access(scope):
+    target = os.getenv("AGENTARTS_RUNTIME_URL", "").strip()
+    if not target or target.lower().startswith("http://"):
+        return True
+    expected = os.getenv("BREAKPOINT_CONSOLE_KEY", "").strip()
+    if len(expected) < 32 or not expected.isascii() or not expected.isprintable():
+        return False
+    supplied = [value for key, value in scope["headers"] if key.lower() == b"x-breakpoint-access"]
+    return len(supplied) == 1 and hmac.compare_digest(expected.encode(), supplied[0])
+
+
 class RuntimeSubpathMiddleware:
     def __init__(self, asgi_app):
         self.app = asgi_app
@@ -67,6 +80,13 @@ class RuntimeSubpathMiddleware:
         if scope["type"] == "http":
             path = scope.get("path", "")
             method = scope.get("method", "")
+            if (method == "POST" or "/jobs/" in path) and not _console_access(scope):
+                rejected = JSONResponse(
+                    {"detail": {"code": "CONSOLE_AUTH_REQUIRED", "message": "指挥台访问认证失败"}},
+                    status_code=401,
+                )
+                await rejected(scope, receive, send)
+                return
             if method in ("GET", "HEAD") and _EXACT_INV.match(path):
                 query = scope.get("query_string", b"").decode("latin-1")
                 target = f"invocations/?{query}" if query else "invocations/"
@@ -152,10 +172,18 @@ def chaos_presets():
 
 @app.get("/api/v1/chaos/runtime/status")
 def chaos_runtime_status():
+    status = runtime_status()
+    status["independent_mcp"] = "disabled"
+    if mcp_verifier.configured():
+        try:
+            mcp_verifier.preflight()
+            status["independent_mcp"] = "configured"
+        except AgentArtsClientError:
+            status.update(configured=False, independent_mcp="invalid", mode="misconfigured")
     return {
         "release_version": VERSION,
         "local_mcp": {"ready": True, "engine": "breakpoint_mcp 0.1.0"},
-        "agentarts": runtime_status(),
+        "agentarts": status,
     }
 
 
@@ -188,13 +216,17 @@ def chaos_retest(payload: dict, x_caller_scope: str | None = Header(default=None
 
 @app.post("/api/v1/chaos/jobs/attack")
 def chaos_job_attack(payload: dict, x_caller_scope: str | None = Header(default=None)):
-    return orchestrator.submit_job("attack", payload, caller_scope=_caller(x_caller_scope))
+    return _submit_job("attack", payload, x_caller_scope)
 
 
 @app.post("/api/v1/chaos/jobs/retest")
 def chaos_job_retest(payload: dict, x_caller_scope: str | None = Header(default=None)):
+    return _submit_job("retest", payload, x_caller_scope)
+
+
+def _submit_job(action, payload, x_caller_scope):
     try:
-        return orchestrator.submit_job("retest", payload, caller_scope=_caller(x_caller_scope))
+        return orchestrator.submit_job(action, payload, caller_scope=_caller(x_caller_scope))
     except OrchestratorError as error:
         raise HTTPException(
             status_code=error.status_code, detail={"code": error.code, "message": error.message}

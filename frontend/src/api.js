@@ -85,6 +85,8 @@ function failure(status, detail, path) {
   return `HTTP ${status}：${message || '后端请求失败'}`
 }
 
+class TransientReadError extends Error {}
+
 async function fetchJson(path, options, timeout) {
   const signal = AbortSignal.timeout(timeout)
   let response, data
@@ -98,9 +100,13 @@ async function fetchJson(path, options, timeout) {
     })
     data = await response.json().catch(error => { if (!(error instanceof SyntaxError)) throw error })
   } catch (error) {
-    throw new Error(signal.aborted ? '请求超时，请稍后重试' : '连接失败，请检查后端地址、网络和跨域设置', { cause: error })
+    const Failure = options.method === 'GET' ? TransientReadError : Error
+    throw new Failure(signal.aborted ? '请求超时，请稍后重试' : '连接失败，请检查后端地址、网络和跨域设置', { cause: error })
   }
-  if (!response.ok) throw new Error(failure(response.status, data?.detail, path))
+  if (!response.ok) {
+    const Failure = options.method === 'GET' && [502, 503, 504].includes(response.status) ? TransientReadError : Error
+    throw new Failure(failure(response.status, data?.detail, path))
+  }
   check(data && typeof data === 'object' && !Array.isArray(data), 'JSON 响应体')
   return data
 }
@@ -184,7 +190,32 @@ function validateExposure(params, input) {
   }
 }
 
-function validateChaosAttack(data, body) {
+function validateIndependentReceipts(data, ids) {
+  const records = data.independent_mcp
+  const verification = data.mcp_verification
+  if (records === undefined && verification === undefined) return
+  const trace = /^agentarts:([a-f0-9]{32})$/.exec(data.trace_ref)?.[1]
+  check(trace && data.execution_mode === 'agentarts_cloud' && data.evidence_verified === true &&
+    data.can_retest === true && Array.isArray(records) && records.length, '独立复算来源')
+  const last = verification?.rounds
+  check([1, 2].includes(last), '独立复算轮次')
+  const expected = []
+  for (const id of ids) expected.push([id, 0, 'simulate_promo_exploit'])
+  for (let round = 1; round <= last; round++) {
+    for (const id of ids) expected.push([id, round, 'verify_rule_patch'], [id, round, 'simulate_promo_exploit'])
+  }
+  for (const round of [0, last]) expected.push(['all', round, 'estimate_financial_exposure'], ['all', round, 'calculate_risk_metrics'])
+  const key = item => JSON.stringify(item)
+  const actual = records.map((record, i) => {
+    check(record?.request_id === trace + '-' + (i + 1) && record.source === 'INDEPENDENT_MCP' &&
+      record.status === 'ok' && /^\d+\.\d+\.\d+$/.test(record.version) && record.version === verification.release_version &&
+      [record.input_sha256, record.output_sha256].every(hash => /^[a-f0-9]{64}$/.test(hash)), '独立复算回执')
+    return key([record.plan_id, record.round, record.tool])
+  })
+  check(same(actual.sort(), expected.map(key).sort()), '独立复算计划与工具集合')
+}
+
+function validateChaosAttack(data, body, verifier) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
   check(Array.isArray(data.vulnerabilities) && Array.isArray(data.candidates), '漏洞与候选数组')
@@ -192,6 +223,10 @@ function validateChaosAttack(data, body) {
     v.proof?.input?.exploit_action === 'partial_refund')?.recalculated)
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
+  if (verifier === 'configured' && body.execution_mode === 'agentarts_cloud' && data.can_retest) {
+    check(data.independent_mcp && data.mcp_verification, '独立复算来源')
+  }
+  validateIndependentReceipts(data, vulnIds)
   if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return
   check(!data.review_role, '攻击待复核角色')
   check(data.status === 'completed' && data.error === null && data.can_retest === true &&
@@ -199,7 +234,7 @@ function validateChaosAttack(data, body) {
     data.candidates.every(c => c.status === 'candidate'), '攻击状态与裁决')
   validateInput(data, body)
   validateScore(data, 'before')
-  if (data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
+  if (data.mcp_verification || data.brs_basis === 'agentarts_cloud' || data.role_checks !== undefined) {
     check(data.execution_mode === 'agentarts_cloud' &&
       same(data.role_checks, { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }), '画布角色裁决')
   }
@@ -268,6 +303,13 @@ function validateChaosRetest(data, body, attack) {
   validateScore(data, 'after')
   check(data.scenario_id === body.scenario_id && data.attack_snapshot_id &&
     data.attack_snapshot_id === body.attack_snapshot_id, '复测场景与快照')
+  if (attack?.mcp_verification) {
+    check(data.execution_mode === 'agentarts_cloud' && data.trace_ref === attack.trace_ref, '独立复算请求关联')
+    check(['cloud_verified_replay', 'local_reverified_after_edit'].includes(data.retest_mode), '独立复算复测方式')
+    if (data.retest_mode === 'cloud_verified_replay') {
+      check(data.round_count === attack.mcp_verification.rounds && body.target_round === 1, '画布复测轮次')
+    }
+  }
   check(data.original_rule_version === body.original_rule_version && data.original_rule_version === 'v1', '原始规则版本')
   check(data.random_seed === body.random_seed, '复测种子')
   validateExposure(data.simulation_params_before, attack ?? data)
@@ -371,13 +413,13 @@ export function checkedReport(state) {
   const { mode, attack, retest } = state
   if (!attack || mode === 'mock' || mode === 'api') return state
   try {
-    validateChaosAttack(attack, { ...state.input, execution_mode: mode === 'agentarts' ? 'agentarts_cloud' : 'local_mcp' })
+    validateChaosAttack(attack, { ...state.input, execution_mode: mode === 'agentarts' ? 'agentarts_cloud' : 'local_mcp' }, state.runtimeInfo?.agentarts?.independent_mcp)
     if (attack.error?.code === 'EVIDENCE_CONFLICT') throw new Error('证据冲突，需人工复核')
     if (retest) validateChaosRetest(retest, state.submission ?? retestRequest(attack), attack)
     return state
   } catch (error) {
     return { ...state, error: attack.error?.code === 'EVIDENCE_CONFLICT' ? state.error : error.message,
-      attack: { ...attack, status: 'needs_review', can_retest: false, evidence_verified: false,
+      attack: { ...attack, independent_mcp: undefined, mcp_verification: undefined, status: 'needs_review', can_retest: false, evidence_verified: false,
         message: '证据冲突，需人工复核', hourly_loss_curve_before: null, blue_patches: [], stage_statuses: [],
         max_loss_before_cents: null, exposure_summary_before: null, brs_score_before: null, brs_components_before: null,
         error: { ...attack.error, code: 'EVIDENCE_CONFLICT' },
@@ -434,30 +476,47 @@ export async function chaosRequest(action, body, base = '', timeout = 60000, sco
   return data
 }
 
-export async function chaosJob(action, body, base = '', { timeout = 120000, interval = 350, scope = 'browser-console', onProgress } = {}) {
+export async function chaosJob(action, body, base = '', { timeout = 120000, interval = 350, scope = 'browser-console', onProgress, verifier } = {}) {
   check(['attack', 'retest'].includes(action), '任务类型')
   const submitted = await fetchJson(`${chaosRoot(base)}/jobs/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Caller-Scope': scope },
     body: JSON.stringify(body)
   }, 15000)
-  check(typeof submitted.job_id === 'string' && submitted.job_id.length > 0, '任务编号')
+  check(typeof submitted.job_id === 'string' && /^job-[a-f0-9]{12}$/.test(submitted.job_id) &&
+    submitted.action === action && submitted.job_status === 'queued', '任务编号或类型')
   const deadline = Date.now() + timeout
+  const pause = ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, Math.max(0, deadline - Date.now()))))
+  let interruptions = 0
   while (Date.now() < deadline) {
-    const job = await fetchJson(`${chaosRoot(base)}/jobs/${submitted.job_id}`, {
-      method: 'GET',
-      headers: { 'X-Caller-Scope': scope }
-    }, 15000)
-    if (onProgress) onProgress(job)
+    let job
+    try {
+      job = await fetchJson(`${chaosRoot(base)}/jobs/${submitted.job_id}`, {
+        method: 'GET',
+        headers: { 'X-Caller-Scope': scope }
+      }, Math.max(1, Math.min(15000, deadline - Date.now())))
+    } catch (error) {
+      if (!(error instanceof TransientReadError) || interruptions >= 2) throw error
+      interruptions++
+      onProgress?.({ ...submitted, job_status: 'reconnecting' })
+      await pause(interval * (2 ** interruptions))
+      continue
+    }
+    if (Date.now() >= deadline) break
+    check(job.job_id === submitted.job_id && job.action === action, '异步任务归属')
+    check(['queued', 'running', 'completed', 'failed'].includes(job.job_status), '异步任务状态')
+    check((job.job_status === 'completed') === (job.result != null) &&
+      (job.job_status === 'failed') === (job.error != null), '异步任务终态')
     if (job.job_status === 'completed') {
-      if (action === 'attack') validateChaosAttack(job.result, body)
+      if (action === 'attack') validateChaosAttack(job.result, body, verifier)
       else validateChaosRetest(job.result, body)
+      onProgress?.(job)
       return job.result
     }
-    if (job.job_status === 'failed') {
-      throw new Error(job.error?.message || '异步工作流执行失败')
-    }
-    await new Promise(resolve => setTimeout(resolve, interval))
+    if (job.job_status === 'failed') throw new Error(job.error?.message || '异步工作流执行失败')
+    onProgress?.(job)
+    interruptions = 0
+    await pause(interval)
   }
-  throw new Error('异步任务轮询超时，请稍后重试')
+  throw new Error('异步任务查询超时，原任务可能仍在执行')
 }

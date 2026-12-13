@@ -85,3 +85,17 @@ def test_unknown_and_normalized_variants():
     assert {"A03", "B03", "C03"} <= ka.relevant_ids("多次 退 货")
     assert {"A01", "C02"} <= ka.relevant_ids("满 ２００ 减２０")
     assert "B05" in ka.relevant_ids("请业务和法务复核")
+
+
+def test_five_roles_must_bind_same_custom_model(nodes):
+    for key in (*ka.ROLES, "node_retest"):
+        nodes[key].update(enable_thinking=True)
+        nodes[key]["model"].update(model_name="deepseek-flash", model_id="model", auth_id="private")
+    assert ka.check_flash(nodes)["roles"] == 5
+    nodes["node_parser"]["enable_thinking"] = False
+    with pytest.raises(ValueError, match="node_parser"):
+        ka.check_flash(nodes)
+    nodes["node_parser"]["enable_thinking"] = True
+    nodes["node_retest"]["model"]["auth_id"] = "other"
+    with pytest.raises(ValueError, match="model identity"):
+        ka.check_flash(nodes)
