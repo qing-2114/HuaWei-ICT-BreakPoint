@@ -53,3 +53,20 @@ Unknown top-level request fields are rejected. API keys are not accepted by thes
 ## Current integration boundary
 
 The AgentArts account, workflow ID, credential, and reachable MCP deployment are not available in this repository. The HTTP bridge is synchronous and does not yet create or poll task IDs. This build does not call an external AgentArts runtime. It provides deterministic API/MCP endpoints and an explicit boundary so a later authenticated adapter can be added against account-verified Huawei Cloud API details. Never put a platform token in the browser or repository.
+
+## Promotion constraints in the chaos workflow
+
+The attack and job endpoints bind `synthetic_state.user` to the explicit clause unit.
+A quantity limit (件) uses `unit=items` and sums covered item quantities. A redemption
+limit (次) uses `unit=uses` and counts one redemption for the simulated checkout.
+The tool retains item counting for legacy direct user calculations without a unit.
+The workflow supplies the unit explicitly. If supplied by the caller, it must agree
+with the clause. The limit and historical consumption refer to the same window.
+A coupon claim (张) is a separate single-claim action.
+
+Amounts in structured inputs are integer cents. A stated activity cap must match
+both the budget form and the synthetic capacity. A stated gift threshold must
+match the gift state. Conflicts (`CAP_MISMATCH`, `GIFT_MISMATCH`, `LIMIT_MISMATCH`)
+and ambiguous rules stay under review. The workflow may preserve other confirmed
+findings but cannot sign off or retest until the conflicting input is resolved.
+Change the form and state together, then start a fresh assessment.

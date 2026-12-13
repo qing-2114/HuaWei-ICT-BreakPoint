@@ -107,6 +107,57 @@ ACTIONS = {
 
 
 def build_plans(d):
+    def bind_constraint(name, text, values):
+        text = re.sub(r"\s+", "", text).rstrip("。")
+        if name in ("user", "claim"):
+            matches = list(re.finditer(r"限[购用领]([0-9]{1,12}|一)(次|件|张)", text))
+            if len(matches) != 1:
+                return "UNCERTAIN_RULE", "请明确单次核销、商品件数或领券张数及上限"
+            number, label = matches[0][1], matches[0][2]
+            limit = 1 if number == "一" else int(number)
+            unit = {"件": "items", "次": "uses", "张": "claims"}[label]
+            window = re.search(r"([0-9]{1,10})天", text)
+            if (
+                (name == "claim") != (unit == "claims")
+                or values.get("unit", unit) != unit
+                or values.get("limit", limit) != limit
+                or (window and values.get("window_days") != int(window[1]))
+            ):
+                return "LIMIT_MISMATCH", "请核对原文与历史用量的单位、窗口及限额"
+            if name == "user":
+                values["unit"] = unit
+            return "", f"按{label}计量，限额{limit}{label}"
+        if name not in ("budget", "gift"):
+            return "", ""
+        budget = name == "budget"
+        field = "capacity" if budget else "threshold"
+        kind = "预算上限" if budget else "赠品门槛"
+        money = r"([0-9]{1,13})(?:[.]([0-9]{1,2}))?(万元|万|元|分)?"
+        pattern = (
+            r"预算(?:上限)?(?:为|共|是|[:：])?" + money + r"(?:整)?$"
+            if budget
+            else r"满" + money + r"(?:即|可)?(?:赠送|送|赠)赠品"
+        )
+        match = re.search(pattern, text)
+        amounts = []
+        if match and not (match[3] == "分" and match[2]):
+            cents = int(match[1]) * 100 + int((match[2] or "0").ljust(2, "0"))
+            if match[3] in ("万元", "万"):
+                cents *= 10000
+            elif match[3] == "分":
+                cents //= 100
+            amounts.append(("条款", cents))
+        elif re.search(r"[0-9一二三四五六七八九十百千万]", text):
+            return "UNCERTAIN_RULE", f"请明确{kind}金额与单位"
+        if budget:
+            amounts.append(("表单", params["budget_cap_cents"]))
+        if field in values:
+            amounts.append(("状态", values[field]))
+        if amounts and any(v != amounts[0][1] for _, v in amounts):
+            detail = "、".join(f"{key}{value}分" for key, value in amounts)
+            return ("CAP_MISMATCH" if budget else "GIFT_MISMATCH"), f"{kind}冲突，{detail}"
+        return "", ""
+
     rules = d["parser"]["parsed_rules"]
     state = d.get("synthetic_state", {})
     if not isinstance(state, dict) or set(state) - set(ACTIONS) or len(rules) > 20:
@@ -169,7 +220,7 @@ def build_plans(d):
         raise ValueError("offer")
     plans = []
 
-    def add(name, rule, values, items, gap="", suffix="", rule_list=None):
+    def add(name, rule, values, items, gap="", suffix="", rule_list=None, note=""):
         rid = rule["rule_id"]
         op = ACTIONS[name]
         pid = name + "_" + rid + suffix
@@ -216,6 +267,7 @@ def build_plans(d):
                 "rule_ids": list(dict.fromkeys([*ids, rid])),
                 "strategy": name,
                 "preconditions": [
+                    *([note] if note else []),
                     "合成购物篮，原价判门槛，直播券未标面额时假设40元",
                     "按约定优惠顺序对照，互斥时只取首个生效优惠",
                 ],
@@ -254,16 +306,8 @@ def build_plans(d):
                         values.setdefault("order", [ids[1], ids[0], *ids[2:]])
                     else:
                         values.setdefault("order", ids)
-            if name in ("user", "claim"):
-                limit = re.search(r"限[购用领]([0-9]+|一)(次|件|张)", text)
-                if limit and values.get("limit") != (1 if limit[1] == "一" else int(limit[1])):
-                    gap = "LIMIT_MISMATCH" if "limit" in values else ""
-            if (
-                name == "budget"
-                and "capacity" in values
-                and values["capacity"] != params["budget_cap_cents"]
-            ):
-                gap = "CAP_MISMATCH"
+            conflict, note = bind_constraint(name, text, values)
+            gap = gap or conflict
             if name == "returns" and ("不支持" in text or "禁止" in text):
                 gap = "UNSUPPORTED_ACTION"
             if name == "boundary":
@@ -283,7 +327,7 @@ def build_plans(d):
                         "_" + str(total),
                     )
                 continue
-            add(name, rule, values, basket, gap, rule_list=rule_list)
+            add(name, rule, values, basket, gap, rule_list=rule_list, note=note)
     if set(state) - matched:
         raise ValueError("state without rule")
     for rule in unknown:
@@ -473,7 +517,13 @@ def normal_pairs(before, after):
         items[0]["unit_price"] += i - max(0, 4 - headroom)
         items[0]["cost"] = min(items[0]["cost"], items[0]["unit_price"])
         if action in ("claim", "user"):
-            state.update(used=0)
+            need = 1
+            if action == "user" and state.get("unit", "items") == "items":
+                if state["limit"] < sum(x["quantity"] for x in items):
+                    items = items[:1]
+                need = sum(x["quantity"] for x in items)
+            available = state["limit"] - need
+            state.update(used=(0, min(1, available), available // 2, available, 0)[i])
         elif action in ("stock", "budget"):
             state.update(used=0, reserved=0, release=0, capacity=10**12)
         elif action == "eligibility":
@@ -643,6 +693,9 @@ def audit(payload):
     judge_plans(d)
     if d["proofs"]:
         estimate(d, "before", d["proof"]["result"]["exploit_gain_cents"])
+        if d["gaps"]:
+            finish_plans(d)
+            return d
         verify_plans(d)
         if d["error"]:
             return {"status": "failed", "error": d["error"], "retest_status": "not_run"}

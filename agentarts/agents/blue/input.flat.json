@@ -1127,6 +1127,7 @@
               "MISSING_OFFERS",
               "LIMIT_MISMATCH",
               "CAP_MISMATCH",
+              "GIFT_MISMATCH",
               "UNKNOWN_RULE",
               "USER_HISTORY",
               "BUDGET_USAGE",

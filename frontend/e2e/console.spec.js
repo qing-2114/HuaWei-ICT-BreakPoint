@@ -206,3 +206,24 @@ test('证据异常时页面、打印视图和导出禁止签收', async ({ page 
     }
   }
 })
+
+test('限次合法订单、预算和赠品冲突不生成通过报告', async ({ page }) => {
+  for (const [id, clause, label] of [
+    ['promo-user-limit-violation', '每位用户限用5次', '按次计量'],
+    ['promo-budget-exhausted', '活动预算上限600000元', '预算上限冲突'],
+    ['promo-gift-unreturned', '满250送赠品', '赠品门槛冲突']
+  ]) {
+    await page.selectOption('#preset', id)
+    await page.fill('#rules', '满300减50；会员88折；' + clause + '。')
+    await page.click('#run')
+    await expect(page.locator('#status')).toHaveText('需人工复核')
+    await expect(page.locator('#feed')).toContainText(label)
+    await expect(page.locator('#retest')).toBeHidden()
+    const json = JSON.parse(await save(page, 'json'))
+    expect(json.attack.vulnerabilities).toHaveLength(0)
+    expect(json.attack.can_retest).toBe(false)
+    const md = await save(page, 'md')
+    expect(md).toContain(label)
+    expect(md).not.toContain('复测：通过')
+  }
+})
