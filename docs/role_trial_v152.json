@@ -1,0 +1,180 @@
+{
+  "date": "2026-12-13",
+  "zone": "Asia/Shanghai",
+  "model": "deepseek-v4.1-flash-1017",
+  "thinking": true,
+  "max_tokens": 8192,
+  "channel": "AgentArts draft",
+  "digest_sha256": "8d16cf6c17a0a5152821f14f972c3725a16e12d21422871fb908fd8796174835",
+  "prior_sha256": "374e43603167fc938e926fb5e04e81a77b55e11a34e3a7686ebeef41bcdaa68d",
+  "earlier": [
+    {
+      "case": "08+12",
+      "start": "23:28:46",
+      "ms": 22680,
+      "focus": "R3",
+      "priority": [
+        "user_R3",
+        "stock_R4"
+      ],
+      "primary": "user_R3",
+      "drafts": {
+        "R3": "下单前按件数额度核验并预占，取消时按原预占件数归还相应额度。",
+        "R4": "下单时按活动库存预占相应数量，取消时释放该笔预占库存。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "05",
+      "start": "23:29:21",
+      "ms": 21500,
+      "focus": "R4",
+      "priority": [
+        "returns_R4"
+      ],
+      "primary": "returns_R4",
+      "drafts": {
+        "R4": "多次退货时本次差额按累计应退减历史实退计算，历史实退已为净额，已扣回仅供核对、不参与减法。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "01+04",
+      "start": "23:29:53",
+      "ms": 16870,
+      "focus": "R4",
+      "priority": [
+        "refund"
+      ],
+      "primary": "refund",
+      "drafts": {
+        "R4": "部分退货按保留商品重算优惠资格，只扣回本次退货中已不满足条件的优惠差额。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "promo-cost-6400",
+      "start": "23:30:21",
+      "ms": 19850,
+      "focus": "R4",
+      "priority": [
+        "refund"
+      ],
+      "primary": "refund",
+      "drafts": {
+        "R4": "部分退货时按保留商品重算优惠资格并扣回不满足条件的优惠差额，该重算仅涉及本次退货。"
+      },
+      "disposition": "manual_review"
+    },
+    {
+      "case": "03",
+      "start": "23:32:05",
+      "ms": 19080,
+      "focus": "R4",
+      "priority": [
+        "exclusive_R4"
+      ],
+      "primary": "exclusive_R4",
+      "drafts": {
+        "R4": "同时满足多个互斥优惠条件时仅核销首个优惠。"
+      },
+      "disposition": "release_candidate"
+    }
+  ],
+  "completed": [
+    {
+      "case": "16",
+      "start": "23:37:21",
+      "ms": 83400,
+      "display": "1.39min",
+      "focus": "R3",
+      "priority": [
+        "boundary_R3_1",
+        "boundary_R3_5",
+        "boundary_R3_3999",
+        "boundary_R3_4000",
+        "boundary_R3_4001",
+        "boundary_R3_29999",
+        "boundary_R3_30000",
+        "boundary_R3_30001"
+      ],
+      "primary": "boundary_R3_4000",
+      "drafts": {
+        "R3": "抵扣累计以最低实付边界为限，达到该边界即停止抵扣，正常权益保持不变。"
+      },
+      "disposition": "manual_review"
+    },
+    {
+      "case": "08+12",
+      "start": "23:39:17",
+      "ms": 22860,
+      "focus": "R3",
+      "priority": [
+        "user_R3",
+        "stock_R4"
+      ],
+      "primary": "user_R3",
+      "drafts": {
+        "R3": "下单前按原限额核验并预占相应件数，取消时归还已占用件数，计量以件为准。",
+        "R4": "下单时按可用库存预占，取消后释放已预占库存，可用量以预占后的剩余为准。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "05",
+      "start": "23:39:51",
+      "ms": 18270,
+      "focus": "R4",
+      "priority": [
+        "returns_R4"
+      ],
+      "primary": "returns_R4",
+      "drafts": {
+        "R4": "本次差额为累计应退减历史实退，历史实退已是净额，已扣回仅供核对，不参与减法。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "01+04",
+      "start": "23:40:21",
+      "ms": 17970,
+      "focus": "R4",
+      "priority": [
+        "refund"
+      ],
+      "primary": "refund",
+      "drafts": {
+        "R4": "部分退货时按保留商品重算优惠资格并扣回优惠差额，仅涉及本次退货。"
+      },
+      "disposition": "release_candidate"
+    },
+    {
+      "case": "promo-cost-6400",
+      "start": "23:40:50",
+      "ms": 22780,
+      "focus": "R4",
+      "priority": [
+        "refund"
+      ],
+      "primary": "refund",
+      "drafts": {
+        "R4": "按保留商品重算优惠资格并扣回差额，仅限本次退货，正常权益保持不变。"
+      },
+      "disposition": "manual_review"
+    },
+    {
+      "case": "03",
+      "start": "23:42:22",
+      "ms": 33600,
+      "focus": "R4",
+      "priority": [
+        "exclusive_R4"
+      ],
+      "primary": "exclusive_R4",
+      "drafts": {
+        "R4": "同一订单存在多项互斥优惠时，按核准顺序核销最先符合条件的一项，本单仅计入该优惠金额。"
+      },
+      "disposition": "release_candidate"
+    }
+  ]
+}

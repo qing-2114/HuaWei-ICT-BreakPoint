@@ -1,6 +1,6 @@
 # BreakPoint · 商业规则混沌免疫场
 
-**v1.5.2 交付**　[验收总表](docs/delivery_v152.md) · [方案与架构](docs/BreakPoint_商业规则混沌免疫场_方案说明.md) · [独立模型复核与真实语料](docs/model_review.md)。[五次真实模型试运行](docs/delivery_v152.md#云端五角色复测)包括主例复跑、高成本转人工、分批退货及最低实付。公网指挥台在两个时段通过 24 和 30 组本机采样。北京四的 Linux 客户端调整测试时限后完成[三轮跨区复测](docs/delivery_v152.md#跨区客户端)。
+**v1.5.2 交付**　[验收总表](docs/delivery_v152.md) · [方案与架构](docs/BreakPoint_商业规则混沌免疫场_方案说明.md) · [独立模型复核与真实语料](docs/model_review.md)。[五次真实模型试运行](docs/delivery_v152.md#云端五角色复测)包括主例复跑、高成本转人工、分批退货及最低实付。另见[扩展画布的真实条款拟稿及退回原因](docs/model_review.md#扩展画布中的五项真实决策)。公网指挥台在两个时段通过 24 和 30 组本机采样。北京四的 Linux 客户端调整测试时限后完成[三轮跨区复测](docs/delivery_v152.md#跨区客户端)。
 
 BreakPoint is a deterministic multi-agent promotion-rule attack, patch-generation, and bounded-retest verification system designed for Huawei Cloud AgentArts.
 
