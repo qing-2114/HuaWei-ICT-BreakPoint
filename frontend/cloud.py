@@ -30,6 +30,7 @@ def create_app(
     if not RUNTIME.fullmatch(runtime):
         raise ValueError("请将 BREAKPOINT_CONSOLE_URL 设为指挥台的 HTTPS 运行时调用地址")
     base = runtime.partition("?")[0].rstrip("/")
+    key = os.getenv("BREAKPOINT_CONSOLE_KEY", "").strip()
     session = "bp-" + secrets.token_hex(14)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
@@ -54,6 +55,8 @@ def create_app(
         if not re.fullmatch(ALLOWED[request.method], path):
             return Response(status_code=404)
         headers = {"X-Hw-Agentarts-Session-Id": session}
+        if key:
+            headers["X-BreakPoint-Access"] = key
         if scope := request.headers.get("x-caller-scope"):
             headers["X-Caller-Scope"] = scope
         body = None
@@ -63,7 +66,9 @@ def create_app(
             headers["Content-Type"] = "application/json"
             body = await request.body()
         try:
-            async with httpx.AsyncClient(timeout=120, transport=transport) as client:
+            async with httpx.AsyncClient(
+                timeout=120, transport=transport, trust_env=False
+            ) as client:
                 result = await client.request(
                     request.method,
                     f"{base}/{path}",

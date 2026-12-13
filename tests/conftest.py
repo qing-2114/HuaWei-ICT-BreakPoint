@@ -4,6 +4,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolate_cloud_credentials(monkeypatch):
     for key in (
+        "BREAKPOINT_CONSOLE_KEY",
         "AGENTARTS_RUNTIME_URL",
         "AGENTARTS_API_KEY",
         "AGENTARTS_IAM_TOKEN",

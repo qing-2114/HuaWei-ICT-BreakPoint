@@ -143,3 +143,7 @@ timeout. A workflow that has started needs a terminal event. Message-only
 Studio streams still support structured content without workflow events.
 Timeouts, malformed data and platform errors stop processing. A successfully
 delivered business failure retains its original outcome.
+
+### 生产指挥台入站认证
+
+使用 HTTPS 工作流时，设置独立随机值 `BREAKPOINT_CONSOLE_KEY`（至少 32 个可打印 ASCII 字符，推荐 32 字节安全随机数的十六进制编码）。仅在指挥台服务和本机 `frontend/cloud.py` 代理进程配置相同值。代理固定转发到已配置的华为域名并注入 `X-BreakPoint-Access`。全部 POST 和任务查询在路由分派前鉴权，重复头或无有效配置返回 401。勿复用供应商、工作流或 MCP 凭证。健康探测仍公开。独立 MCP 使用独立进程及其原有 Bearer 配置，勿配置工作流地址。无工作流及 HTTP 回环测试不依赖生产凭证。

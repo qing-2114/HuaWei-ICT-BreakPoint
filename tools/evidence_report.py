@@ -75,10 +75,16 @@ def main():
     )
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "frontend/dist",
+        help="original v1.5.1 frontend build",
+    )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".html":
         parser.error("Use an .html destination")
-    archive = verified_archive(args.archive, HERE.parent / "frontend/dist")
+    archive = verified_archive(args.archive, args.dist)
     page = render(make_payload(*archive))
     with args.output.open("x", encoding="utf-8") as target:
         target.write(page)

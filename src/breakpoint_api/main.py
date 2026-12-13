@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -6,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -60,6 +61,17 @@ _SUBPATH = re.compile(r"^(?:/runtimes/[^/]+)?/invocations(?P<rest>/.*)$")
 _EXACT_INV = re.compile(r"^(?:/runtimes/[^/]+)?/invocations$")
 
 
+def _console_access(scope):
+    target = os.getenv("AGENTARTS_RUNTIME_URL", "").strip()
+    if not target or target.lower().startswith("http://"):
+        return True
+    expected = os.getenv("BREAKPOINT_CONSOLE_KEY", "").strip()
+    if len(expected) < 32 or not expected.isascii() or not expected.isprintable():
+        return False
+    supplied = [value for key, value in scope["headers"] if key.lower() == b"x-breakpoint-access"]
+    return len(supplied) == 1 and hmac.compare_digest(expected.encode(), supplied[0])
+
+
 class RuntimeSubpathMiddleware:
     def __init__(self, asgi_app):
         self.app = asgi_app
@@ -68,6 +80,13 @@ class RuntimeSubpathMiddleware:
         if scope["type"] == "http":
             path = scope.get("path", "")
             method = scope.get("method", "")
+            if (method == "POST" or "/jobs/" in path) and not _console_access(scope):
+                rejected = JSONResponse(
+                    {"detail": {"code": "CONSOLE_AUTH_REQUIRED", "message": "指挥台访问认证失败"}},
+                    status_code=401,
+                )
+                await rejected(scope, receive, send)
+                return
             if method in ("GET", "HEAD") and _EXACT_INV.match(path):
                 query = scope.get("query_string", b"").decode("latin-1")
                 target = f"invocations/?{query}" if query else "invocations/"

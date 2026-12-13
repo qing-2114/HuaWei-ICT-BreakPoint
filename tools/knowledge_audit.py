@@ -31,10 +31,11 @@ TOPICS = {
     "16": ["A07"],
     "18_88_0": ["A07", "C02"],
 }
+GRAPH_SHA256 = "0803159500fd97a00130d28972aa2419dd55f5c9300cd5f2622c05a3f3493c03"
 EXPORT_SHA256 = "25f0f08f9e14f96a9558ddaea66d8d47df1a8fed0cbc8b6dd7f2c2d919911900"
 
 
-def bindings(nodes):
+def bindings(nodes, *, model_name="glm.5.2-arkts-spark"):
     repos = set()
     deployments = set()
     require(set(nodes) == {n["id"] for n in CHAIN}, "node set")
@@ -46,7 +47,7 @@ def bindings(nodes):
         repos.add(rid)
     for node in (*ROLES, "node_retest"):
         model = nodes[node]["model"]
-        require(model["model_name"] == "glm.5.2-arkts-spark" and model["model_type"] == "LLM", node)
+        require(model["model_name"] == model_name and model["model_type"] == "LLM", node)
         deployment = model["model_deployment_id"]
         require(isinstance(deployment, str) and deployment.strip(), node)
         deployments.add(deployment)
@@ -54,11 +55,33 @@ def bindings(nodes):
     return {"libraries": len(repos), "roles": len(ROLES) + 1, "model_deployments": len(deployments)}
 
 
+def check_candidate(path):
+    dsl = json.loads(path.read_bytes().splitlines()[-1])["dsl"]
+    require(project(dsl) == CHAIN, "business graph")
+    configs = {node["id"]: node.get("configs", {}) for node in dsl["nodes"]}
+    return check_flash(configs)
+
+
+def check_flash(configs):
+    result = bindings(configs, model_name="deepseek-flash")
+    identities = set()
+    for key in (*ROLES, "node_retest"):
+        config = configs[key]
+        require(config.get("enable_thinking") is True, key)
+        model = config["model"]
+        pair = (model.get("model_id"), model.get("auth_id"))
+        require(all(isinstance(v, str) and v.strip() for v in pair), key)
+        identities.add(pair)
+    require(len(identities) == 1, "model identity")
+    return result
+
+
 def check_export(path):
     raw = path.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == EXPORT_SHA256, "v1.5.1 export digest")
     dsl = json.loads(raw.splitlines()[-1])["dsl"]
-    require(project(dsl) == CHAIN, "business graph")
+    graph = json.dumps(project(dsl), sort_keys=True).encode()
+    require(hashlib.sha256(graph).hexdigest() == GRAPH_SHA256, "business graph")
     return bindings({node["id"]: node.get("configs", {}) for node in dsl["nodes"]})
 
 
@@ -202,11 +225,15 @@ def main():
     )
     parser.add_argument("archive", type=Path)
     parser.add_argument("export", type=Path)
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "frontend/dist",
+        help="original v1.5.1 frontend build",
+    )
     args = parser.parse_args()
     evidence = check_export(args.export)
-    trials, _, _ = verified_archive(
-        args.archive, Path(__file__).resolve().parents[1] / "frontend/dist"
-    )
+    trials, _, _ = verified_archive(args.archive, args.dist)
     cards = catalog()
     SnapshotTests.setUpClass()
     runner = SnapshotTests()
