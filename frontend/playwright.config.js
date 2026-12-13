@@ -19,11 +19,22 @@ export default defineConfig({
     channel: executablePath ? undefined : (process.env.BROWSER_CHANNEL || undefined),
     launchOptions: executablePath ? { executablePath } : undefined
   },
-  webServer: {
+  webServer: [{
     command: `"${python}" -m uvicorn frontend.serve:app --host 127.0.0.1 --port 4189`,
     cwd: '..',
+    env: { AGENTARTS_RUNTIME_URL: '', AGENTARTS_API_KEY: '', AGENTARTS_IAM_TOKEN: '', BREAKPOINT_VERIFY_MCP_URL: '', BREAKPOINT_VERIFY_MCP_KEY: '' },
     url: `${baseURL}/health`
-  },
+  }, {
+    command: `"${python}" -m uvicorn frontend.e2e.loopback:service --host 127.0.0.1 --port 4190`,
+    cwd: '..',
+    env: {
+      AGENTARTS_AUTH_TYPE: 'api_key', AGENTARTS_WORKFLOW_VERSION: '', AGENTARTS_IAM_TOKEN: '',
+      AGENTARTS_RUNTIME_URL: 'http://127.0.0.1:4190/workflow', AGENTARTS_API_KEY: 'test-workflow',
+      BREAKPOINT_VERIFY_MCP_URL: 'http://127.0.0.1:4190/mcp', BREAKPOINT_VERIFY_MCP_KEY: 'test-verifier',
+      BREAKPOINT_MCP_API_KEY: 'test-verifier'
+    },
+    url: 'http://127.0.0.1:4190/health'
+  }],
   projects: [1366, 1920, 390].map(width => ({
     name: String(width),
     use: {

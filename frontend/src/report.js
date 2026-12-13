@@ -59,12 +59,17 @@ export function markdown(state) {
     : mode === 'agentarts'
       ? `华为云 AgentArts（${line(a.source || 'AGENTARTS_CLOUD')}）`
       : `本地真实 MCP 工作流（${line(a.source || 'LOCAL_REAL_MCP')}）`
+  const verification = a.independent_mcp?.length
+    ? ['桥接服务独立 MCP 复算已匹配原画布回执。手动改写的补丁另计。', list(a.independent_mcp, item => line(JSON.stringify(item)))].join('\n')
+    : ''
   const patches = r.rounds?.at(-1)?.patches ?? a.blue_patches
   return `# BreakPoint 促销规则评估报告
 
 数据源：${sourceLabel}。资金敞口为基于输入参数的模拟估算，不代表真实损失。
 
 场景：${line(a.scenario_id)} ｜ 规则版本：${line(a.rule_version)} → ${line(r.rule_version)} ｜ Trace：${line(a.trace_ref)} → ${line(r.trace_ref)}
+
+${verification}
 
 ## 规则与模拟参数
 

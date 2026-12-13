@@ -184,6 +184,31 @@ function validateExposure(params, input) {
   }
 }
 
+function validateIndependentReceipts(data, ids) {
+  const records = data.independent_mcp
+  const verification = data.mcp_verification
+  if (records === undefined && verification === undefined) return
+  const trace = /^agentarts:([a-f0-9]{32})$/.exec(data.trace_ref)?.[1]
+  check(trace && data.execution_mode === 'agentarts_cloud' && data.evidence_verified === true &&
+    data.can_retest === true && Array.isArray(records) && records.length, '独立复算来源')
+  const last = verification?.rounds
+  check([1, 2].includes(last), '独立复算轮次')
+  const expected = []
+  for (const id of ids) expected.push([id, 0, 'simulate_promo_exploit'])
+  for (let round = 1; round <= last; round++) {
+    for (const id of ids) expected.push([id, round, 'verify_rule_patch'], [id, round, 'simulate_promo_exploit'])
+  }
+  for (const round of [0, last]) expected.push(['all', round, 'estimate_financial_exposure'], ['all', round, 'calculate_risk_metrics'])
+  const key = item => JSON.stringify(item)
+  const actual = records.map((record, i) => {
+    check(record?.request_id === trace + '-' + (i + 1) && record.source === 'INDEPENDENT_MCP' &&
+      record.status === 'ok' && /^\d+\.\d+\.\d+$/.test(record.version) && record.version === verification.release_version &&
+      [record.input_sha256, record.output_sha256].every(hash => /^[a-f0-9]{64}$/.test(hash)), '独立复算回执')
+    return key([record.plan_id, record.round, record.tool])
+  })
+  check(same(actual.sort(), expected.map(key).sort()), '独立复算计划与工具集合')
+}
+
 function validateChaosAttack(data, body) {
   check(typeof data.scenario_id === 'string' && data.scenario_id.length > 0, 'scenario_id')
   check(['completed', 'needs_review', 'failed'].includes(data.status), '工作流状态')
@@ -192,6 +217,7 @@ function validateChaosAttack(data, body) {
     v.proof?.input?.exploit_action === 'partial_refund')?.recalculated)
   const vulnIds = new Set(data.vulnerabilities.map(v => v.plan_id).filter(Boolean))
   check(data.candidates.every(c => !vulnIds.has(c.plan_id)), '候选与漏洞互斥')
+  validateIndependentReceipts(data, vulnIds)
   if (data.status !== 'completed' && !data.can_retest && !data.evidence_verified) return
   check(!data.review_role, '攻击待复核角色')
   check(data.status === 'completed' && data.error === null && data.can_retest === true &&
@@ -377,7 +403,7 @@ export function checkedReport(state) {
     return state
   } catch (error) {
     return { ...state, error: attack.error?.code === 'EVIDENCE_CONFLICT' ? state.error : error.message,
-      attack: { ...attack, status: 'needs_review', can_retest: false, evidence_verified: false,
+      attack: { ...attack, independent_mcp: undefined, mcp_verification: undefined, status: 'needs_review', can_retest: false, evidence_verified: false,
         message: '证据冲突，需人工复核', hourly_loss_curve_before: null, blue_patches: [], stage_statuses: [],
         max_loss_before_cents: null, exposure_summary_before: null, brs_score_before: null, brs_components_before: null,
         error: { ...attack.error, code: 'EVIDENCE_CONFLICT' },

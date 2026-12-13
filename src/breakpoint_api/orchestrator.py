@@ -8,6 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 
+from breakpoint_api import mcp_verifier
 from breakpoint_api.agentarts_client import AgentArtsClientError, invoke_workflow
 from breakpoint_api.evidence import (
     EvidenceConflict,
@@ -693,8 +694,10 @@ class ChaosOrchestrator:
             }
             if workflow_input.get("synthetic_state") is not None:
                 cloud_query["synthetic_state"] = deepcopy(workflow_input["synthetic_state"])
+            trace = uuid.uuid4().hex
             try:
-                cloud_raw = invoke_workflow(cloud_query, client=cloud_client)
+                mcp_verifier.preflight()
+                cloud_raw = invoke_workflow(cloud_query, client=cloud_client, request_id=trace)
             except AgentArtsClientError as exc:
                 failure = {
                     "scenario_id": scenario_id,
@@ -707,7 +710,7 @@ class ChaosOrchestrator:
                     "business_params": workflow_input["request"]["business_params"],
                     "simulation_params": None,
                     "disclaimer": DISCLAIMER,
-                    "trace_ref": f"agentarts:{scenario_id}",
+                    "trace_ref": f"agentarts:{trace}",
                     "parsed_rules": [],
                     "missing_fields": [],
                     "assumptions": [],
@@ -737,12 +740,18 @@ class ChaosOrchestrator:
                 attack_view = dict(
                     cloud_raw, source="AGENTARTS_CLOUD", execution_mode="agentarts_cloud"
                 )
-                return self._save_attack(key, generation, workflow_input, attack_view)
+                attack_view.pop("independent_mcp", None)
+                attack_view.pop("mcp_verification", None)
+                attack_view["trace_ref"] = f"agentarts:{trace}"
+                return self._save_attack(key, generation, workflow_input, attack_view, trace=trace)
             try:
                 attack_view, cloud_snapshot = _normalize_cloud_response(cloud_raw, workflow_input)
             except (KeyError, TypeError, AttributeError, ValueError) as exc:
                 raise OrchestratorError("EVIDENCE_CONFLICT", "画布证据结构无效") from exc
-            return self._save_attack(key, generation, workflow_input, attack_view, cloud_snapshot)
+            attack_view["trace_ref"] = f"agentarts:{trace}"
+            return self._save_attack(
+                key, generation, workflow_input, attack_view, cloud_snapshot, trace=trace
+            )
 
         aa = _agentarts()
         extended = aa["is_extended_payload"](workflow_input)
@@ -755,7 +764,7 @@ class ChaosOrchestrator:
 
         return self._save_attack(key, generation, workflow_input, attack_view)
 
-    def _save_attack(self, key, generation, workflow, attack, cloud=None):
+    def _save_attack(self, key, generation, workflow, attack, cloud=None, *, trace=None):
         plans = {}
         replay = []
         sid = workflow["scenario_id"]
@@ -792,6 +801,14 @@ class ChaosOrchestrator:
                     attack["blue_patches"] = [suggestion(attack, p, 1) for p in plans.values()]
                 if attack["can_retest"]:
                     confirm_ready(attack, plans)
+                    if trace and mcp_verifier.configured():
+                        attack["independent_mcp"] = mcp_verifier.verify(
+                            attack, cloud, replay, trace
+                        )
+                        attack["mcp_verification"] = {
+                            "rounds": len(replay),
+                            "release_version": cloud["release_version"],
+                        }
                     attack.update(
                         raw_rule_text=workflow["request"]["raw_rule_text"],
                         scenario_type=workflow["request"]["scenario_type"],

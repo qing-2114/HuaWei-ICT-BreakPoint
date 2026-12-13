@@ -250,3 +250,31 @@ test('无亏损的退款差额转复核，舍入偏差按符号导出', async ({
     expect(await save(page, 'json')).toContain(title)
   }
 })
+
+test('回环工作流经实际 MCP 服务复算并导出，整组回执缺失时禁止签收', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4190/')
+  await page.selectOption('#mode', 'agentarts')
+  await page.selectOption('#preset', 'promo-demo-001')
+  await page.click('#run')
+  await expect(page.locator('#status')).toHaveText('评估完成')
+  await expect(page.locator('#metrics')).toContainText('独立 MCP 复算一致（7 次）')
+  await page.click('#retest')
+  await expect(page.locator('#status')).toHaveText('复测通过')
+  await fits(page)
+  const raw = await save(page, 'json')
+  expect(raw).not.toMatch(/test-verifier|test-workflow/)
+  const { attack, retest } = JSON.parse(raw)
+  expect(attack.independent_mcp).toHaveLength(7)
+  expect(attack.trace_ref).toBe(retest.trace_ref)
+  expect(await save(page, 'md')).toContain('桥接服务独立 MCP 复算已匹配')
+  await page.route('**/api/v1/chaos/jobs/*', async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    if (json.result) delete json.result.independent_mcp
+    await route.fulfill({ response, json })
+  })
+  await page.click('#run')
+  await expect(page.locator('#error')).toContainText('独立复算来源')
+  await expect(page.locator('#retest')).toBeHidden()
+  for (const button of ['json', 'md', 'print']) await expect(page.locator('[data-format=' + button + ']')).toBeDisabled()
+})

@@ -76,3 +76,38 @@ match the gift state. Conflicts (`CAP_MISMATCH`, `GIFT_MISMATCH`, `LIMIT_MISMATC
 and ambiguous rules stay under review. The workflow may preserve other confirmed
 findings but cannot sign off or retest until the conflicting input is resolved.
 Change the form and state together, then start a fresh assessment.
+
+## Optional bridge verification for AgentArts
+
+Configure the server with both `BREAKPOINT_VERIFY_MCP_URL` and
+`BREAKPOINT_VERIFY_MCP_KEY` to cross-check the original workflow replay.
+The URL targets the project's stateless JSON-RPC endpoint over HTTPS
+(loopback HTTP is allowed for tests). The bearer key authenticates to that
+service. Keep it separate from AgentArts workflow credentials.
+`BREAKPOINT_MCP_API_KEY` controls incoming requests on the MCP server.
+With both verifier settings absent the existing local evidence checks remain
+in effect. An incomplete pair stops the request before workflow invocation.
+
+For eligible `agentarts_cloud` results the bridge checks the release, initializes
+the matching server, then recomputes each plan and patch round plus before
+and after exposure and risk. It expects JSON responses and an empty 202 or
+204 acknowledgement for initialization notification. It does not consume MCP
+SSE streams. Each RPC has a maximum five-second inactivity timeout, a 1 MiB
+response limit and a shared 20-second budget checked between calls and chunks.
+Errors and discrepancies block retesting. Missing evidence never starts a new
+RPC sequence. Reusing the same retest request reads the checked snapshot.
+
+The bridge sets `X-Request-ID` on the workflow request and on independent
+calls. The API returns `trace_ref` with the agentarts prefix,
+`mcp_verification` with release version and round count, and
+`independent_mcp` with per-call identifiers, plan, round, tool and SHA-256
+digests of canonical input and output JSON. The bridge checks both returned
+representations. The UI checks receipt structure and completeness. These
+records identify a bridge-side comparison of the original canvas response.
+They do not demonstrate a tool call by a canvas node, authenticate an exported
+file or certify a manually edited patch.
+
+Run `npm run check` from frontend to exercise the async browser flow. Its
+second server on loopback port 4190 uses synthetic votes, actual local node
+code and the HTTP MCP handler. The fixture is only for tests. Use the
+v1.5.1 release checkout when checking archived v1.5.1 static asset digests.

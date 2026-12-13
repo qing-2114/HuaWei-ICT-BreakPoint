@@ -165,6 +165,10 @@ function metrics(a, r) {
   const reduction = a?.max_loss_before_cents > 0 && r?.max_loss_after_cents != null ? r.exposure_reduction_rate : null
   const bpsText = r?.exposure_reduction_bps != null ? `${r.exposure_reduction_bps} bps` : 'N/A'
   const tools = [...(a?.tool_calls || []), ...(r?.tool_calls || [])]
+  const receipts = a?.independent_mcp
+  const verification = Array.isArray(receipts) && receipts.length
+    ? `<details><summary>桥接服务独立 MCP 复算一致（${receipts.length} 次）</summary><p>核对画布返回的原始计划与各轮补丁。手动修改后的本地复测另计。</p><pre>${escape(JSON.stringify(receipts, null, 2))}</pre></details>`
+    : ''
   const ledger = tools.length
     ? `<details><summary>确定性工具调用记录（${tools.length}）</summary><div class="tag-row">${tools.map(t => badge(`${t.tool}: ${t.status}`, t.status === 'ok' ? 'good' : 'medium')).join('')}</div></details>`
     : ''
@@ -177,7 +181,7 @@ function metrics(a, r) {
     <p class="before">补丁前峰值 <b>${money(a?.max_loss_before_cents)}</b></p><p class="after">补丁后峰值 <b>${money(r?.max_loss_after_cents)}</b></p>
     <div class="pair"><span>敞口收敛率<b>${percent(reduction)}</b><small>精确基点 ${escape(bpsText)}</small></span><span>UX 保留度<b>${percent(r?.ux_preservation_score)}</b></span></div>
     ${r ? `<p>正常样本保留 ${escape(r.normal_user_scenarios_preserved)} / ${escape(r.normal_user_scenarios_total)} · MVP 阈值 ${percent(r.ux_threshold ?? 0.8)}</p>` : ''}
-    ${ledger}`
+    ${ledger}${verification}`
 }
 
 function renderApi(input, a, r) {

@@ -348,3 +348,35 @@ test('只有相同公式和来源的完整评分可比较', () => {
   }
   assert.equal(scores(attack, r).after, null)
 })
+
+test('独立复算必须关联同一请求并覆盖原计划与轮次，冲突时移除通过标识', () => {
+  const state = validReport()
+  state.mode = 'agentarts'
+  state.attack.execution_mode = state.retest.execution_mode = 'agentarts_cloud'
+  state.attack.role_checks = { Parser: 'matched', Red: 'matched', Judge: 'matched', Blue: 'matched', Retest: 'matched' }
+  const trace = 'a'.repeat(32)
+  state.attack.trace_ref = state.retest.trace_ref = 'agentarts:' + trace
+  state.attack.mcp_verification = { rounds: 1, release_version: '1.5.1' }
+  state.attack.independent_mcp = [
+    ['p1', 0, 'simulate_promo_exploit'], ['p1', 1, 'verify_rule_patch'], ['p1', 1, 'simulate_promo_exploit'],
+    ['all', 0, 'estimate_financial_exposure'], ['all', 0, 'calculate_risk_metrics'],
+    ['all', 1, 'estimate_financial_exposure'], ['all', 1, 'calculate_risk_metrics']
+  ].map(([plan_id, round, tool], i) => ({ plan_id, round, tool, request_id: trace + '-' + (i + 1),
+    input_sha256: 'b'.repeat(64), output_sha256: 'e'.repeat(64), status: 'ok', source: 'INDEPENDENT_MCP', version: '1.5.1' }))
+  assert.equal(checkedReport(state), state)
+  assert.match(markdown(state), /独立 MCP 复算已匹配/)
+  for (const edit of [
+    rows => rows.pop(),
+    rows => rows.forEach(row => { row.version = '1.5.0' }),
+    rows => { rows[0].plan_id = 'p2' },
+    rows => { rows[1].round = 2 },
+    rows => { rows[2].request_id = 'other' },
+    rows => { rows[3].version = '0.1.0' },
+    rows => { rows[4].input_sha256 = 'bad' }
+  ]) {
+    const next = structuredClone(state)
+    edit(next.attack.independent_mcp)
+    assert.equal(checkedReport(next).attack.can_retest, false)
+    assert.doesNotMatch(markdown(next), /复算已匹配|复测：通过/)
+  }
+})
