@@ -2,11 +2,12 @@ import hmac
 import json
 import os
 
+from breakpoint_api.release import VERSION
 from breakpoint_mcp.promo import simulate_promo_exploit, verify_rule_patch
 from breakpoint_mcp.risk import calculate_risk_metrics, estimate_financial_exposure
 
 PROTOCOL_VERSION = "2025-03-26"
-SERVER_INFO = {"name": "breakpoint-chaos-mcp", "version": "0.1.0"}
+SERVER_INFO = {"name": "breakpoint-chaos-mcp", "version": VERSION}
 
 TOOLS = {
     "simulate_promo_exploit": {
